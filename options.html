@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>本地模型翻译 · 设置</title>
+<style>
+  body { max-width: 640px; margin: 0 auto; padding: 28px 20px 60px; font: 14px/1.7 system-ui, "Segoe UI", sans-serif; color: #1a1a1a; }
+  h1 { font-size: 17px; font-weight: 500; margin: 0 0 4px; }
+  p.hint { color: #666; font-size: 13px; margin: 0 0 22px; }
+  .field { margin-bottom: 16px; }
+  label { display: block; font-size: 13px; margin-bottom: 5px; }
+  label span { color: #888; font-weight: 400; }
+  input, textarea, select { width: 100%; padding: 8px 10px; border: 1px solid #d8d8d4; border-radius: 8px; font: inherit; box-sizing: border-box; background: #fff; }
+  textarea { min-height: 62px; resize: vertical; }
+  .inline { display: flex; gap: 10px; }
+  .inline > * { flex: 1; }
+  .actions { display: flex; gap: 10px; margin-top: 22px; }
+  button { padding: 9px 16px; border-radius: 8px; border: 1px solid #d8d8d4; background: #fff; font: inherit; cursor: pointer; }
+  button.primary { background: #1f1f1f; color: #fff; border-color: #1f1f1f; }
+  #status { margin-top: 14px; font-size: 13px; color: #1a6b3c; min-height: 20px; }
+  #status.err { color: #b3261e; }
+  code { background: #f4f4f2; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+</style>
+</head>
+<body>
+  <h1>本地模型翻译 · 设置</h1>
+  <p class="hint">翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。发音音色可在下面修改。</p>
+
+  <div class="field">
+    <label>接口地址 <span>OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions</span></label>
+    <input id="endpoint" placeholder="https://你的接口地址/v1" />
+  </div>
+
+  <div class="field">
+    <label>模型 <span>点右侧按钮从接口拉取</span></label>
+    <div class="inline">
+      <input id="model" placeholder="选择或手填模型 ID" />
+      <button id="fetchModels" style="flex:0 0 110px">拉取列表</button>
+    </div>
+    <select id="modelList" style="margin-top:8px; display:none"></select>
+  </div>
+
+  <div class="field">
+    <label>API Key <span>接口需要鉴权时填写；只填值，不要带「Bearer 」</span></label>
+    <div class="inline">
+      <input id="apiKey" type="password" placeholder="填入接口要求的 Key；不校验鉴权可留空" />
+      <button id="toggleKey" type="button" style="flex:0 0 72px">显示</button>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>翻译语言 <span>默认英译中，可点「⇄」快速互换，也支持其他语言</span></label>
+    <div class="inline" style="align-items:center">
+      <select id="sourceLang">
+        <option value="自动检测">源语言：自动检测</option>
+        <option value="英文">源语言：英文</option>
+        <option value="中文">源语言：中文</option>
+        <option value="日文">源语言：日文</option>
+        <option value="韩文">源语言：韩文</option>
+        <option value="法语">源语言：法语</option>
+        <option value="德语">源语言：德语</option>
+        <option value="西班牙语">源语言：西班牙语</option>
+        <option value="俄语">源语言：俄语</option>
+        <option value="葡萄牙语">源语言：葡萄牙语</option>
+        <option value="意大利语">源语言：意大利语</option>
+        <option value="阿拉伯语">源语言：阿拉伯语</option>
+      </select>
+      <button id="swapLang" type="button" title="互换源语言和目标语言" style="flex:0 0 auto;padding:8px 12px">⇄</button>
+      <select id="targetLang">
+        <option value="中文">目标：中文</option>
+        <option value="繁体中文">目标：繁体中文</option>
+        <option value="英文">目标：英文</option>
+        <option value="日文">目标：日文</option>
+        <option value="韩文">目标：韩文</option>
+        <option value="法语">目标：法语</option>
+        <option value="德语">目标：德语</option>
+        <option value="西班牙语">目标：西班牙语</option>
+        <option value="俄语">目标：俄语</option>
+        <option value="葡萄牙语">目标：葡萄牙语</option>
+        <option value="意大利语">目标：意大利语</option>
+        <option value="阿拉伯语">目标：阿拉伯语</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="field inline">
+    <div>
+      <label>每批字符数 <span>调小能让首批译文更早出现</span></label>
+      <input id="chunkChars" type="number" min="120" max="8000" step="100" />
+    </div>
+    <div>
+      <label>并发策略 <span>自动识别单槽本地模型或高并发远程接口</span></label>
+      <select id="concurrency">
+        <option value="0">自动适配（推荐）</option>
+        <option value="1">1（串行 · 单槽本地模型）</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4（高并发接口）</option>
+        <option value="6">6</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="field inline">
+    <div>
+      <label>max_tokens <span>限制单次输出；被截断时会自动拆小重试</span></label>
+      <input id="maxTokens" type="number" min="200" max="8000" step="100" />
+    </div>
+    <div>
+      <label>temperature <span>用于解析和追问；翻译固定 0</span></label>
+      <input id="temperature" type="number" min="0" max="2" step="0.1" />
+    </div>
+    <div>
+      <label>超时（毫秒）</label>
+      <input id="timeoutMs" type="number" min="10000" max="600000" step="5000" />
+    </div>
+  </div>
+
+  <div class="field">
+    <label>额外要求（术语/译法） <span>会加入翻译、解析和助手的 prompt</span></label>
+    <textarea id="extraRule" placeholder="例如：技术术语保留英文，不要意译"></textarea>
+  </div>
+
+  <div class="field">
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+      <input type="checkbox" id="selectionButton" style="width:auto;margin:0" />
+      <span style="color:#1a1a1a">选中文字时显示「析」按钮</span>
+    </label>
+    <div style="font-size:12px;color:#888;margin-top:2px">
+      关掉后仍可用右键菜单「用本地模型解析这段」
+    </div>
+  </div>
+
+  <div class="field">
+    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+      <input type="checkbox" id="hoverExplain" style="width:auto;margin:0" />
+      <span style="color:#1a1a1a">页面上鼠标悬停 约 1 秒弹小卡片</span>
+    </label>
+    <div style="font-size:12px;color:#888;margin-top:2px">
+      悬停英文单词约 1 秒弹出音标、释义与记忆钩子；点击卡片右下角「完整解析」展开详情。
+    </div>
+  </div>
+
+  <div class="field">
+    <label>发音音色 <span>解析面板「英音 / 美音」按钮使用的声音</span></label>
+    <select id="voiceId">
+      <option value="edge-warm">Edge 温和 · Libby（英）/ Jenny（美）（推荐）</option>
+      <option value="edge-deep">Edge 播音 · Thomas（英）/ Andrew（美），播报腔</option>
+      <option value="local">本机系统语音（完全离线，机器人味重一些）</option>
+    </select>
+    <div style="font-size:12px;color:#888;margin-top:2px">
+      Edge 神经音色需联网且仅在 Edge 浏览器可用，其他浏览器会自动降级为完全离线的本机语音。
+    </div>
+    <div class="inline" style="margin-top:8px;align-items:center">
+      <button id="previewUK" style="flex:0 0 auto">试听英音</button>
+      <button id="previewUS" style="flex:0 0 auto">试听美音</button>
+      <span id="previewTip" style="flex:1;font-size:12px;color:#888"></span>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>句子发音语速 <span>解析面板的播放器上点「1×」也能随手切</span></label>
+    <select id="ttsRate">
+      <option value="0.5">0.5× 慢速跟读</option>
+      <option value="0.75">0.75×</option>
+      <option value="1">1× 原速</option>
+      <option value="1.25">1.25×</option>
+      <option value="1.5">1.5×</option>
+    </select>
+    <div style="font-size:12px;color:#888;margin-top:2px">
+      只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="save" class="primary">保存</button>
+    <button id="test">测试连接</button>
+    <button id="clear">清空缓存（翻译 + 解析）</button>
+  </div>
+  <div id="status"></div>
+
+  <script src="options.js"></script>
+</body>
+</html>

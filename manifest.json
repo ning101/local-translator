@@ -1,0 +1,46 @@
+{
+  "manifest_version": 3,
+  "name": "本地模型翻译",
+  "version": "1.12.7",
+  "description": "调用本地或自建 OpenAI 兼容模型接口做网页双语翻译与语法解析。请求只发往你自己配置的接口，不经过任何第三方；发音可切换为离线本机语音。",
+  "permissions": [
+    "storage",
+    "activeTab",
+    "contextMenus",
+    "declarativeNetRequestWithHostAccess"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "本地模型翻译"
+  },
+  "options_page": "options.html",
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "translate-page": {
+      "suggested_key": {
+        "default": "Alt+T"
+      },
+      "description": "翻译当前页面"
+    }
+  }
+}

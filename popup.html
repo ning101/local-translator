@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<style>
+  body { width: 268px; margin: 0; padding: 14px; font: 13px/1.6 system-ui, "Segoe UI", sans-serif; color: #1a1a1a; background: #fff; }
+  h1 { font-size: 13px; font-weight: 500; margin: 0 0 10px; }
+  .row { display: flex; gap: 8px; margin-bottom: 10px; }
+  button { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #d8d8d4; background: #fff; font: inherit; cursor: pointer; }
+  button.primary { background: #1f1f1f; color: #fff; border-color: #1f1f1f; }
+  button:hover { opacity: 0.9; }
+  button.toggle { width: 100%; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  button.toggle .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; flex: 0 0 auto; }
+  button.toggle.on { border-color: #2f6fed; color: #1b4fbe; background: #f2f6ff; }
+  button.toggle.on .dot { background: #2f6fed; }
+  label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
+  select, input { width: 100%; padding: 6px 8px; border: 1px solid #d8d8d4; border-radius: 6px; font: inherit; box-sizing: border-box; }
+  .meta { margin-top: 10px; padding-top: 10px; border-top: 1px solid #eee; font-size: 12px; color: #666; word-break: break-all; }
+  .meta b { font-weight: 500; color: #1a1a1a; }
+  .tab-hint { display: none; font-size: 11px; color: #b3261e; margin: -4px 0 8px; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  code { background: #f2f2ee; padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+  a { color: #1a5fb4; }
+</style>
+</head>
+<body>
+  <h1>本地模型翻译</h1>
+
+  <div class="row">
+    <button id="translate" class="primary" title="整页一次性译完，进度条点一下可中途停止">翻译本页</button>
+    <button id="assistant" title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问">翻译助手</button>
+  </div>
+  <div id="tabHint" class="tab-hint"></div>
+  <div style="font-size:11px;color:#8a8a86;margin:-4px 0 10px">
+    快捷键 <code>Alt+T</code> 切换翻译；译文中途点左下角状态条可停止。
+  </div>
+
+  <button id="hover" class="toggle">
+    <span id="hoverLabel">页面悬停约 1 秒弹卡片：关</span>
+    <span class="dot"></span>
+  </button>
+
+  <label for="mode">显示方式</label>
+  <select id="mode">
+    <option value="dual">双语对照</option>
+    <option value="only">只显示译文</option>
+  </select>
+
+  <label for="voice" style="margin-top:10px">发音音色</label>
+  <select id="voice">
+    <option value="edge-warm">Edge 温和（神经音色 · 需 Edge）</option>
+    <option value="edge-deep">Edge 播音（神经音色 · 需 Edge）</option>
+    <option value="local">本机语音（离线）</option>
+  </select>
+
+  <div class="meta">
+    语言：<b id="langPair">英文 → 中文</b><br />
+    模型：<b id="model">未设置</b><br />
+    接口：<span id="endpoint">-</span><br />
+    <a href="#" id="openOptions">打开设置</a>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
