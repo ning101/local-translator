@@ -1,0 +1,61 @@
+# Local Model Translator
+
+[简体中文](./README.md) | English
+
+A lightweight, zero-dependency Chrome / Edge (Manifest V3) translation extension. It connects to a local model (Ollama, LM Studio, vLLM, ...) or any OpenAI-compatible endpoint, and gives you **full-page bilingual translation**, **selection and hover explanations**, an **in-page translation assistant**, and **English pronunciation**.
+
+Every translation and explanation request goes straight to the endpoint you configure. Nothing is routed through a third-party proxy.
+
+## Features
+
+- **Full-page translation** — English to Chinese by default, with one-click zh/en swap plus Japanese, Korean, French, German, Spanish, Russian and auto-detection. Viewport-first extraction, streamed paragraph-by-paragraph rendering, adaptive concurrency, and the original fonts, sizes and layout are preserved as far as possible. Choose "bilingual" or "translation only", stop at any time by clicking the progress bar, and restore the original page in one click.
+- **Translation assistant** — a floating chat window inside the page with three styles (natural / formal / conversational). By default it translates both ways for the current language pair and adds a short note; say "don't translate" to switch it to a grammar or word-choice Q&A.
+- **Selection explanation** — select text and click the "析" button, or right-click "Explain with local model". You get a natural translation, key expressions, difficult points and sentence structure; for a single word, phonetic spelling, definitions, a memory hook, synonyms, collocations and example sentences. The panel can be dragged, resized, asked follow-up questions, and navigated back through its history.
+- **Hover card** — hover an English word for about a second to see its phonetic spelling, a concise definition, a memory hook and audio. Click "Full explanation" to expand.
+- **Text-to-speech** — Edge neural voices (British / American, requires the Edge browser and an internet connection) or fully offline system voices, with playback speed and a draggable progress bar for sentences.
+- **Local cache** — translations and explanations are cached in memory plus IndexedDB, and can be cleared from the options page in one click.
+
+## Quick start
+
+Plain HTML/CSS/JS, no build step.
+
+1. **Install** — open `chrome://extensions` (`edge://extensions` in Edge), enable Developer mode, click "Load unpacked" and select this project directory.
+2. **Configure** — open the extension's options page and fill in the three fields below. None of them has a built-in default:
+   - **Endpoint** — accepts `http://127.0.0.1:11434`, a root ending in `/v1`, `/api/v3`, `/v1beta/openai`, or a full `/chat/completions` URL.
+   - **Model** — click "Fetch list" to load the available models, or type a model ID directly.
+   - **API key** — only needed when your server requires authentication (without the `Bearer ` prefix). Leave empty for a local endpoint with no auth.
+3. **Verify** — adjust source/target language and concurrency if needed (the default "adaptive" is recommended), click "Test connection" to check the whole chain, then "Save".
+
+## Daily use
+
+| Entry point | What it does |
+|---|---|
+| Extension popup | Translate this page / restore original, open the assistant, switch bilingual vs. translation-only, pick a voice, toggle hover cards |
+| `Alt+T` | Translate the current page / restore the original |
+| Right-click menu | Translate this page, translate the selection, explain the selection with the local model |
+| Explanation panel | Play British/American audio, ask follow-ups at the bottom, "Back" in the top-left to return to the previous view, `Esc` to close |
+
+## Project structure
+
+| File | Purpose |
+|---|---|
+| `manifest.json` | MV3 configuration, permissions and keyboard shortcut |
+| `background.js` | Service worker: model protocol compatibility, streaming, cache, TTS and context menus |
+| `content.js` / `content.css` | Page text extraction and translation injection, explanation panel, assistant, hover card and audio player (with dark mode) |
+| `popup.html` / `popup.js` | Extension popup |
+| `options.html` / `options.js` | Options page |
+
+> **Development note**: after editing the code, click "Reload" on the extension card and refresh the target page. A quick syntax check is available:
+> ```bash
+> for f in background.js content.js options.js popup.js; do node --check "$f" || exit 1; done
+> ```
+
+## Privacy and caveats
+
+- **Where data goes** — translation, explanation and model-list requests are sent only to the endpoint you configured. The `http://*/*` and `https://*/*` permissions exist to support localhost, LAN and self-hosted remote services. The background worker only strips the `Origin` header for that configured domain, to work around CORS.
+- **About the voices** — Edge neural voices are called over a WebSocket to an unofficial endpoint (Edge only; it may break if Microsoft changes the validation). Other browsers and offline scenarios fall back to the system voice automatically.
+- **Known limitation** — content loaded dynamically after a translation is not re-translated automatically. Click "Translate this page" again to pick up the new paragraphs (600 blocks per run).
+
+## License
+
+[MIT](./LICENSE)
