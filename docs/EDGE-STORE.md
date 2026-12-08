@@ -136,40 +136,94 @@ https://github.com/ning101/local-translator/blob/main/PRIVACY.md
 
 ## 7. Notes for certification（决定能不能过审的一段）
 
-审核员看不到你的模型服务，装上扩展点任何按钮都会提示「请先在设置页配置接口」。**如果这段写不清楚，大概率以「功能无法验证」被拒。** 三种做法，按可行性排序：
+**已选定方案：不提供测试 key，在备注里写清「自带模型」并给出可复现的配置步骤。**
 
-**方案 A（推荐）提供临时测试接口**：在 Notes 里给一个可用的 OpenAI 兼容地址 + 临时 API Key（限额度、审完就删），并写清要填哪三项。
+审核员装上后点任何按钮都会提示「请先在设置页配置接口」。这段的目标是让审核员相信：这不是坏掉的扩展，而是设计上需要一个模型服务，并且配置成本被压到了一分钟。
+
+### 7.1 直接粘贴的 Notes（英文，审核员主要看这段）
 
 ```
-This extension has no built-in translation service. It sends text to an
-OpenAI-compatible endpoint configured by the user. To verify the features,
-please use this test endpoint:
+SELF-HOSTED MODEL REQUIRED - the extension has no built-in translation service.
 
-  Endpoint : <填一个可用的 https 地址，例如某个云厂商的 /v1>
-  Model    : <模型名，例如 gpt-4o-mini 或 deepseek-chat>
-  API key  : sk-<临时 key，仅用于本次审核，通过后会立刻吊销>
+This extension is a bring-your-own-model client. It sends page text to an
+OpenAI-compatible endpoint that the user configures, so a fresh install shows
+"please configure an endpoint first" until one is filled in. This is by design,
+not a malfunction. Nothing is sent anywhere else; the developer operates no
+server and collects no data.
 
-Steps:
-1. Install the extension, click the toolbar icon, choose "选项/Options".
-2. Fill Endpoint, Model, API key above, click "测试连接" (Test connection).
-   It should report success.
-3. Open any English article, press Alt+T. The page is translated paragraph
-   by paragraph; a progress pill appears in the corner; clicking the pill
-   stops the run. Clicking the toolbar icon offers "恢复原文" (restore).
-4. Select an English sentence, a small "析" button appears. Click it to open
-   the explanation panel (translation / key expressions / difficulties /
-   structure).
-5. Hover an English word for about one second to see the hover card.
-6. Permission rationale: host permissions are required because the endpoint
-   is user-supplied and unknown in advance (localhost, LAN or self-hosted).
-   The declarativeNetRequest rule only strips the Origin header for that
-   configured endpoint, to work with self-hosted servers without CORS.
-   No remote code is used; all scripts are bundled.
+FASTEST WAY TO VERIFY (about two minutes, no account, no payment):
+1. Install Ollama from https://ollama.com and run:  ollama pull qwen2.5:7b
+   Ollama serves an OpenAI-compatible API at http://127.0.0.1:11434 by default.
+2. Install the extension -> click the toolbar icon -> "选项" (Options).
+3. Fill in:
+     Endpoint : http://127.0.0.1:11434
+     Model    : qwen2.5:7b
+     API key  : leave empty (local endpoint, no auth)
+   Click "测试连接" (Test connection). It should report success.
+4. Open any English article and press Alt+T, or use the toolbar icon ->
+   "翻译本页". Paragraphs are translated one by one; a small progress pill
+   appears in the corner and clicking it stops the run. The toolbar icon then
+   offers "恢复原文" (restore original).
+5. Select an English sentence: a small "析" button appears next to the
+   selection. Click it to open the explanation panel (translation / key
+   expressions / difficulties / sentence structure). For a single word the
+   panel shows phonetics, definitions, a memory hook, synonyms, collocations
+   and examples.
+6. Hover an English word for about one second to see the hover card.
+7. Right-click on a page for the context-menu entries.
+
+Any OpenAI-compatible service works the same way; Ollama is only the
+zero-signup option. If you cannot run a local model, please tell us in the
+review report and we will provide a temporary hosted endpoint and API key
+for verification within one business day.
+
+PERMISSIONS
+- host_permissions (http://*/*, https://*/*): the endpoint is supplied by the
+  user and unknown in advance (localhost, LAN or a self-hosted domain), so the
+  extension cannot declare a fixed host. The same permission is what lets the
+  content script inject translations and the explanation panel into the page
+  the user is reading.
+- declarativeNetRequestWithHostAccess: removes the Origin header on the
+  extension's own requests to that one configured endpoint only, because many
+  self-hosted OpenAI-compatible servers do not send CORS headers. It does not
+  touch requests made by web pages, and does not read or intercept responses.
+- No remote code. All scripts are bundled in the package.
+
+PRIVACY
+Page text, selected text and assistant input go only to the endpoint the user
+entered. Settings and translation caches stay in local storage / IndexedDB.
+The only third-party call the extension can make on its own is Microsoft's
+Edge speech service, used solely when the user picks an Edge neural voice for
+pronunciation. Full policy:
+https://github.com/ning101/local-translator/blob/main/PRIVACY.md
 ```
 
-**方案 B**：如果不想给出 key，就在 Notes 里明确写「需要自备模型，无内置服务」，并附上录制好的操作视频链接（YouTube，未列出也可）。这种方式仍有被拒风险。
+### 7.2 同时准备一卷操作视频（强烈建议）
 
-**方案 C**：先以 **Hidden（不公开）** 提交，审核员通常仍会验证功能，问题相同。
+录 60–90 秒，顺序与上面 1–7 步一致：配好接口 → 点测试连接成功 → `Alt+T` 整页翻译滚动一段 → 划词出「析」→ 面板展开 → 悬停小卡 → 恢复原文。传到 YouTube（可设为不公开），把链接填进 Notes 的 `Store listing` 或备注里。
+
+审核员不愿意装 Ollama，但愿意看 90 秒视频。**视频是这套方案里性价比最高的一步**，没有它，纯文字说明的被拒概率明显更高。
+
+### 7.3 万一被拒
+
+被拒邮件里如果写「unable to verify functionality」或类似表述，**不要重新提交同一份备注**——直接回复那封邮件或在 Partner Center 的认证反馈里贴下面这段，并附上一个临时 key：
+
+```
+Thank you for the report. The extension requires an OpenAI-compatible
+endpoint, which is why the features cannot be triggered on a fresh install.
+For verification, please use this temporary endpoint (valid for 14 days,
+low quota, revoked after review):
+
+  Endpoint : <https://.../v1>
+  Model    : <model-name>
+  API key  : <sk-...>
+
+Steps: Options -> fill the three fields above -> "测试连接" -> open any
+English page -> Alt+T. The rest of the flow is unchanged from our original
+notes.
+```
+
+临时 key 的来源按成本从低到高：某云厂商的新用户免费额度、你自己的自建服务加个限流网关、或者直接买 1 美元的额度。**这轮大概率躲不过去，提前想好从哪拿 key 比到时候手忙脚乱强。**
 
 ## 8. 提交与后续
 
@@ -182,7 +236,7 @@ Steps:
 
 | 常见原因 | 本项目的处理 |
 |---|---|
-| 功能无法验证 | 见第 7 节，必须提供测试接口 |
+| 功能无法验证 | 第 7 节：备注写清自带模型 + Ollama 两分钟配置步骤，配合操作视频；被拒则按 7.3 提供临时 key |
 | 权限说明不充分 | 第 5.2 节已逐条写明，尤其 `http://*/*` 与 DNR 的理由 |
 | 单一用途不清晰 | 第 5.1 节一句话限定为「翻译与语言解析」 |
 | 隐私声明与实际行为不符 | `PRIVACY.md` 已写明数据发往用户自配接口、Edge 音色会连微软服务 |
