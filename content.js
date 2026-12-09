@@ -35,7 +35,11 @@
     concurrency: 0,
     hoverExplain: false,
     voiceId: "edge-warm",
-    ttsRate: 1
+    ttsRate: 1,
+    ttsEndpoint: "",
+    ttsModel: "",
+    ttsVoice: "alloy",
+    ttsVoiceUK: ""
   };
 
   let displayMode = "dual";
@@ -2018,6 +2022,7 @@
       edge: { gb: "en-GB-LibbyNeural", us: "en-US-JennyNeural" } },
     { id: "edge-deep", name: "Edge 播音", hint: "神经音色 · 播报腔（Thomas / Andrew）",
       edge: { gb: "en-GB-ThomasNeural", us: "en-US-AndrewNeural" } },
+    { id: "api", name: "接口发音", hint: "OpenAI 兼容 · /v1/audio/speech", api: true },
     { id: "local", name: "本机语音", hint: "离线 · 系统合成" }
   ];
 
@@ -2174,6 +2179,33 @@
       return hit;
     }
     const res = await send({ type: "edgeTts", text, voice, lang });
+    if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
+    const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
+    rememberAudio(key, objUrl);
+    return objUrl;
+  }
+
+  function apiReady() {
+    return !!String(cfg.ttsModel || "").trim();
+  }
+
+  function apiVoiceFor(lang) {
+    const uk = String(cfg.ttsVoiceUK || "").trim();
+    const def = String(cfg.ttsVoice || "").trim() || "alloy";
+    return lang === "en-GB" && uk ? uk : def;
+  }
+
+  async function apiAudioUrl(text, lang) {
+    const voice = apiVoiceFor(lang);
+    const key = "api|" + (cfg.ttsEndpoint || "") + "|" + (cfg.ttsModel || "") + "|" +
+      voice + "|" + lang + "|" + text;
+    const hit = ttsCache.get(key);
+    if (hit) {
+      ttsCache.delete(key);
+      ttsCache.set(key, hit);
+      return hit;
+    }
+    const res = await send({ type: "apiTts", text, lang });
     if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
     const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
     rememberAudio(key, objUrl);
@@ -2405,6 +2437,7 @@
 
   function ttsAttempts(text, lang, voiceId) {
     const v = voiceOf(voiceId);
+    if (v.api) return apiReady() ? [{ api: true, name: v.name }] : [];
     if (!v.edge || !isEdgeBrowser()) return [];
     return [{ edge: lang === "en-GB" ? v.edge.gb : v.edge.us, name: v.name }];
   }
@@ -2427,13 +2460,16 @@
     const withRate = !isWordLike(t);
     try {
       const useId = curVoiceId();
-      const want = voiceOf(useId).name;
+      const v = voiceOf(useId);
+      const want = v.name;
       if (useId !== "local") {
+        const attempts = ttsAttempts(t, lang, useId);
 
-        for (const c of ttsAttempts(t, lang, useId)) {
+        for (const c of attempts) {
           if (seq !== speakSeq) return;
           try {
-            await playUrl(await edgeAudioUrl(t, c.edge, lang), withRate, el);
+            const url = c.api ? await apiAudioUrl(t, lastAccent) : await edgeAudioUrl(t, c.edge, lang);
+            await playUrl(url, withRate, el);
             if (seq !== speakSeq) { try { (el || audioEl).pause(); } catch (e) {  } return; }
             return;
           } catch (e) {
@@ -2446,9 +2482,15 @@
           }
         }
         if (seq !== speakSeq) return;
-        setStatus(isEdgeBrowser()
-          ? "「" + want + "」没取到音频，已改用本机语音"
-          : "「" + want + "」只在 Microsoft Edge 里可用，已改用本机语音");
+        if (v.api) {
+          setStatus(apiReady()
+            ? "「" + want + "」没取到音频，已改用本机语音"
+            : "「" + want + "」还没配置发音模型，已改用本机语音");
+        } else {
+          setStatus(isEdgeBrowser()
+            ? "「" + want + "」没取到音频，已改用本机语音"
+            : "「" + want + "」只在 Microsoft Edge 里可用，已改用本机语音");
+        }
       }
       if (seq === speakSeq) speakLocal(t, lang);
     } finally {
@@ -2518,8 +2560,10 @@
       name.textContent = v.name;
       const hint = document.createElement("span");
       hint.className = "lt-vi-hint";
-      hint.textContent = v.hint +
-        (v.edge && !isEdgeBrowser() ? " · 当前不是 Edge，会自动改用本机语音" : "");
+      let extra = "";
+      if (v.edge && !isEdgeBrowser()) extra = " · 当前不是 Edge，会自动改用本机语音";
+      if (v.api) extra = apiReady() ? " · " + cfg.ttsModel : " · 未配置模型，去设置页填写";
+      hint.textContent = v.hint + extra;
       item.appendChild(name);
       item.appendChild(hint);
       item.addEventListener("mousedown", (e) => {

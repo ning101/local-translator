@@ -12,7 +12,7 @@ Every translation and explanation request goes straight to the endpoint you conf
 - **Translation assistant** — a floating chat window inside the page with three styles (natural / formal / conversational). By default it translates both ways for the current language pair and adds a short note; say "don't translate" to switch it to a grammar or word-choice Q&A.
 - **Selection explanation** — select text and click the "析" button, or right-click "Explain with local model". You get a natural translation, key expressions, difficult points and sentence structure; for a single word, phonetic spelling, definitions, a memory hook, synonyms, collocations and example sentences. The panel can be dragged, resized, asked follow-up questions, and navigated back through its history.
 - **Hover card** — hover an English word for about a second to see its phonetic spelling, a concise definition, a memory hook and audio. Click "Full explanation" to expand.
-- **Text-to-speech** — Edge neural voices (British / American, requires the Edge browser and an internet connection) or fully offline system voices, with playback speed and a draggable progress bar for sentences.
+- **Text-to-speech** — Edge neural voices (British / American, requires the Edge browser and an internet connection), an OpenAI-compatible `/v1/audio/speech` voice (with its own endpoint, model and voice settings), or fully offline system voices, with playback speed and a draggable progress bar for sentences.
 - **Local cache** — translations and explanations are cached in memory plus IndexedDB, and can be cleared from the options page in one click.
 
 ## Quick start
@@ -53,7 +53,7 @@ Plain HTML/CSS/JS, no build step.
 ## Privacy and caveats
 
 - **Where data goes** — translation, explanation and model-list requests are sent only to the endpoint you configured. The `http://*/*` and `https://*/*` permissions exist to support localhost, LAN and self-hosted remote services. The background worker only strips the `Origin` header for that configured domain, to work around CORS.
-- **About the voices** — Edge neural voices are called over a WebSocket to an unofficial endpoint (Edge only; it may break if Microsoft changes the validation). Other browsers and offline scenarios fall back to the system voice automatically.
+- **About the voices** — Edge neural voices are called over a WebSocket to an unofficial endpoint (Edge only; it may break if Microsoft changes the validation). After filling in a speech model on the options page, you can select the "API voice" option to synthesize through an OpenAI-compatible `/v1/audio/speech` endpoint (with optional separate endpoint, API key and British/default voice names; the voice list can be fetched with one click, falling back to OpenAI's common voices when the server exposes none). Anything else, or a failed fetch, falls back to the system voice automatically.
 - **Known limitation** — content loaded dynamically after a translation is not re-translated automatically. Click "Translate this page" again to pick up the new paragraphs (600 blocks per run).
 
 ## License

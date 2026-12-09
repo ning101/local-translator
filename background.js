@@ -16,7 +16,12 @@ const DEFAULTS = {
   hoverExplain: false,
   speechSource: "online",
   voiceId: "edge-warm",
-  ttsRate: 1
+  ttsRate: 1,
+  ttsEndpoint: "",
+  ttsModel: "",
+  ttsVoice: "alloy",
+  ttsVoiceUK: "",
+  ttsApiKey: ""
 };
 
 const LEGACY_VOICES = ["auto", "oxford", "xiaomei", "yaya", "youdao", "edge-f", "edge-m"];
@@ -31,16 +36,21 @@ function endpointDomain(endpoint) {
   }
 }
 
-async function installLocalOriginRules(endpoint) {
+async function installLocalOriginRules(endpoint, ttsEndpoint) {
   if (!chrome.declarativeNetRequest) return;
   try {
-    let ep = endpoint;
-    if (ep === undefined) {
+    if (endpoint === undefined || ttsEndpoint === undefined) {
       const got = await chrome.storage.local.get("settings");
-      ep = got && got.settings && got.settings.endpoint;
+      const s = (got && got.settings) || {};
+      if (endpoint === undefined) endpoint = s.endpoint;
+      if (ttsEndpoint === undefined) ttsEndpoint = s.ttsEndpoint;
     }
-    const domain = endpointDomain(ep);
-    const addRules = domain ? [{
+    const domains = [];
+    for (const ep of [endpoint, ttsEndpoint]) {
+      const domain = endpointDomain(ep);
+      if (domain && !domains.includes(domain)) domains.push(domain);
+    }
+    const addRules = domains.length ? [{
       id: ORIGIN_RULE_ID,
       priority: 1,
       action: {
@@ -49,7 +59,7 @@ async function installLocalOriginRules(endpoint) {
       },
       condition: {
         initiatorDomains: [chrome.runtime.id],
-        requestDomains: [domain],
+        requestDomains: domains,
         resourceTypes: ["xmlhttprequest"]
       }
     }] : [];
@@ -126,9 +136,11 @@ try {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.settings) {
       settingsCache = null;
-      const nextEp = changes.settings.newValue && changes.settings.newValue.endpoint;
-      const oldEp = changes.settings.oldValue && changes.settings.oldValue.endpoint;
-      if (nextEp !== oldEp) installLocalOriginRules(nextEp);
+      const next = changes.settings.newValue || {};
+      const old = changes.settings.oldValue || {};
+      if (next.endpoint !== old.endpoint || next.ttsEndpoint !== old.ttsEndpoint) {
+        installLocalOriginRules(next.endpoint, next.ttsEndpoint);
+      }
     }
   });
 } catch (e) {  }
@@ -239,12 +251,18 @@ async function cacheClear() {
 
 function apiUrls(endpoint) {
   const raw = String(endpoint || "").trim().replace(/\/+$/, "");
-  if (!raw) return { root: "", chat: "", models: "" };
+  if (!raw) return { root: "", chat: "", models: "", speech: "" };
+  if (/\/audio\/speech$/i.test(raw)) {
+    const root = raw.replace(/\/audio\/speech$/i, "");
+    return { root, chat: root + "/chat/completions", models: root + "/models", speech: raw };
+  }
   if (/\/chat\/completions$/i.test(raw)) {
+    const root = raw.replace(/\/chat\/completions$/i, "");
     return {
-      root: raw.replace(/\/chat\/completions$/i, ""),
+      root,
       chat: raw,
-      models: raw.replace(/\/chat\/completions$/i, "/models")
+      models: root + "/models",
+      speech: root + "/audio/speech"
     };
   }
   let hasPath = false;
@@ -253,9 +271,14 @@ function apiUrls(endpoint) {
     hasPath = u.pathname && u.pathname !== "/";
   } catch (e) {  }
   if (hasPath) {
-    return { root: raw, chat: raw + "/chat/completions", models: raw + "/models" };
+    return { root: raw, chat: raw + "/chat/completions", models: raw + "/models", speech: raw + "/audio/speech" };
   }
-  return { root: raw, chat: raw + "/v1/chat/completions", models: raw + "/v1/models" };
+  return {
+    root: raw,
+    chat: raw + "/v1/chat/completions",
+    models: raw + "/v1/models",
+    speech: raw + "/v1/audio/speech"
+  };
 }
 
 function ensureConfig(s) {
@@ -1279,6 +1302,190 @@ async function edgeTTS(text, voice, lang) {
   return { b64: btoa(bin), type: "audio/mpeg", bytes: bytes.length };
 }
 
+function audioTypeOf(bytes, contentType) {
+  const ct = String(contentType || "").toLowerCase();
+  if (/^audio\/[a-z0-9.+-]+/.test(ct)) {
+    const base = ct.split(";")[0].trim();
+    if (base === "audio/mp3" || base === "audio/mpeg3" || base === "audio/x-mpeg-3") return "audio/mpeg";
+    return base;
+  }
+  if (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) return "audio/mpeg";
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return "audio/mpeg";
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return "audio/wav";
+  if (bytes[0] === 0x4f && bytes[1] === 0x67 && bytes[2] === 0x67 && bytes[3] === 0x53) return "audio/ogg";
+  return "";
+}
+
+function speechError(status, buf) {
+  let text = "";
+  try { text = new TextDecoder().decode(buf); } catch (e) {  }
+  let msg = text;
+  try {
+    const j = JSON.parse(text);
+    msg = (j && j.error && (j.error.message || j.error)) || (j && j.message) || text;
+  } catch (e) {  }
+  msg = String(msg || "").trim().slice(0, 300);
+  const head = status && !/^2/.test(String(status)) ? "发音接口 " + status + "：" : "";
+  return head + (msg || "接口没有返回音频") + statusHint(status);
+}
+
+async function speechTTS(text, lang, settings) {
+  const s = Object.assign({}, await getSettings(), settings || {});
+  const t = String(text || "").trim().slice(0, 2000);
+  if (!t) throw new Error("没有要朗读的文本");
+  const model = String(s.ttsModel || "").trim();
+  if (!model) throw new Error("请先在设置页填写发音模型（如 tts-1 或 gpt-4o-mini-tts）");
+  const ep = String(s.ttsEndpoint || s.endpoint || "").trim();
+  if (!ep) throw new Error("请先在设置页填写接口地址或发音接口地址");
+  const url = apiUrls(ep).speech;
+  const uk = String(s.ttsVoiceUK || "").trim();
+  const def = String(s.ttsVoice || "").trim() || "alloy";
+  const voice = /^en-GB$/i.test(String(lang || "")) && uk ? uk : def;
+
+  const body = { model, input: t, voice, response_format: "mp3" };
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: authHeader(s.ttsApiKey || s.apiKey)
+      },
+      body: JSON.stringify(body),
+      signal: ctrl.signal
+    });
+  } catch (e) {
+    if (e && e.name === "AbortError") throw new Error("发音请求超时（30 秒）");
+    throw new Error("连不上 " + url + "。请检查发音接口地址和服务端状态");
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const buf = await res.arrayBuffer().catch(() => new ArrayBuffer(0));
+  const bytes = new Uint8Array(buf);
+  if (!res.ok) throw new Error(speechError(res.status, bytes));
+  const type = audioTypeOf(bytes, res.headers.get("Content-Type"));
+  if (!bytes.length) throw new Error(speechError(res.status, bytes));
+  if (!type) throw new Error(speechError(res.status, bytes) || "发音接口返回的不是音频");
+
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return { b64: btoa(bin), type, bytes: bytes.length };
+}
+
+const OPENAI_TTS1_VOICES = ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"];
+const OPENAI_TTS_VOICES = OPENAI_TTS1_VOICES.concat(["ballad", "verse", "marin", "cedar"]);
+
+function builtinVoices(model) {
+  const m = String(model || "").toLowerCase();
+  return /tts-1/.test(m) ? OPENAI_TTS1_VOICES.slice() : OPENAI_TTS_VOICES.slice();
+}
+
+function voiceNamesOf(data) {
+  const out = [];
+  const push = (v) => {
+    if (typeof v === "string") {
+      const s = v.trim();
+      if (s) out.push(s);
+      return;
+    }
+    if (v && typeof v === "object") {
+      const s = v.id || v.name || v.voice || v.voice_id || v.value;
+      if (typeof s === "string" && s.trim()) out.push(s.trim());
+    }
+  };
+  const addArr = (arr) => { if (Array.isArray(arr)) for (const v of arr) push(v); };
+  if (Array.isArray(data)) {
+    addArr(data);
+  } else if (data && typeof data === "object") {
+    addArr(data.voices);
+    addArr(data.uploaded_voices);
+    addArr(data.data);
+    addArr(data.items);
+    addArr(data.voice_list);
+    if (data.voices && !Array.isArray(data.voices) && typeof data.voices === "object") {
+      for (const k of Object.keys(data.voices)) {
+        if (k) out.push(k);
+      }
+    }
+  }
+  return Array.from(new Set(out));
+}
+
+function voiceListUrls(endpoint, model) {
+  const u = apiUrls(endpoint);
+  const urls = [];
+  const add = (url) => {
+    if (!url) return;
+    let full = url;
+    if (model) full += (url.indexOf("?") >= 0 ? "&" : "?") + "model=" + encodeURIComponent(model);
+    if (!urls.includes(full)) urls.push(full);
+  };
+  add(u.speech.replace(/\/audio\/speech$/i, "/audio/voices"));
+  add(u.models.replace(/\/models$/i, "/voices"));
+  add(u.models.replace(/\/models$/i, "/audio/voices"));
+  return urls;
+}
+
+async function listVoices(settings) {
+  const s = Object.assign({}, await getSettings(), settings || {});
+  const model = String(s.ttsModel || "").trim();
+  if (!model) throw new Error("请先在设置页填写发音模型");
+  const ep = String(s.ttsEndpoint || s.endpoint || "").trim();
+  if (!ep) throw new Error("请先在设置页填写接口地址或发音接口地址");
+
+  const urls = voiceListUrls(ep, model);
+  let lastErr = "";
+  for (const url of urls) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 12000);
+    let res, raw;
+    try {
+      res = await fetch(url, {
+        headers: { Authorization: authHeader(s.ttsApiKey || s.apiKey) },
+        signal: ctrl.signal
+      });
+      raw = await res.text().catch(() => "");
+    } catch (e) {
+      lastErr = e && e.name === "AbortError" ? "请求超时" : ("连不上 " + url);
+      continue;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (res.status === 401 || res.status === 403) {
+      throw new Error("语音接口鉴权失败（" + res.status + "）。请检查发音 API Key" + statusHint(res.status));
+    }
+    if (!res.ok) {
+      lastErr = "HTTP " + res.status;
+      continue;
+    }
+    if (looksLikeHtml(raw)) {
+      lastErr = "接口返回了网页，不是音色列表";
+      continue;
+    }
+    let data;
+    try { data = JSON.parse(raw); } catch (e) { lastErr = "返回内容不是 JSON"; continue; }
+    const voices = voiceNamesOf(data);
+    if (voices.length) return { voices, source: "api", url };
+    if (data && data.error) {
+      lastErr = typeof data.error === "string" ? data.error : (data.error.message || "接口报错");
+    } else {
+      lastErr = "返回的音色列表是空的";
+    }
+  }
+
+  return {
+    voices: builtinVoices(model),
+    source: "builtin",
+    error: lastErr || "接口没有提供音色列表",
+    tried: urls
+  };
+}
+
 async function listModels(settings) {
   const s = settings || (await getSettings());
   ensureConfig({ endpoint: s.endpoint, model: "_list_" });
@@ -1874,6 +2081,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse(await chatAnswer(msg.question, msg.lang, null, msg.history, msg.page, msg.style, null, msg.sourceLang));
       } else if (msg.type === "edgeTts") {
         sendResponse(await edgeTTS(msg.text, msg.voice, msg.lang));
+      } else if (msg.type === "apiTts") {
+        sendResponse(await speechTTS(msg.text, msg.lang, msg.settings));
+      } else if (msg.type === "listVoices") {
+        sendResponse(await listVoices(msg.settings));
       } else if (msg.type === "listModels") {
         sendResponse(await listModels(msg.settings));
       } else if (msg.type === "clearCache") {

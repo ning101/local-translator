@@ -1,6 +1,7 @@
 const FIELDS = ["endpoint", "model", "apiKey", "sourceLang", "targetLang", "chunkChars",
   "concurrency", "maxTokens", "temperature", "timeoutMs", "extraRule", "selectionButton",
-  "hoverExplain", "voiceId", "ttsRate"];
+  "hoverExplain", "voiceId", "ttsRate", "ttsEndpoint", "ttsModel", "ttsVoice", "ttsVoiceUK",
+  "ttsApiKey"];
 
 const DEFAULTS = {
   endpoint: "",
@@ -19,6 +20,11 @@ const DEFAULTS = {
   speechSource: "online",
   voiceId: "edge-warm",
   ttsRate: 1,
+  ttsEndpoint: "",
+  ttsModel: "",
+  ttsVoice: "alloy",
+  ttsVoiceUK: "",
+  ttsApiKey: "",
   mode: "dual"
 };
 
@@ -28,6 +34,12 @@ function status(text, isErr) {
   const el = $("status");
   el.textContent = text;
   el.className = isErr ? "err" : "";
+}
+
+function voiceTip(text, isErr) {
+  const el = $("voiceTip");
+  el.textContent = text;
+  el.style.color = isErr ? "#b3261e" : "#1a6b3c";
 }
 
 async function load() {
@@ -69,6 +81,58 @@ async function save() {
   await chrome.storage.local.set({ settings: merged });
   status("已保存");
   return merged;
+}
+
+function fillVoiceSelect(selId, inputId, voices, allowEmpty, autoFill) {
+  const sel = $(selId);
+  const inp = $(inputId);
+  sel.innerHTML = "";
+  if (allowEmpty) {
+    const empty = document.createElement("option");
+    empty.value = "";
+    empty.textContent = "（与默认音色相同）";
+    sel.appendChild(empty);
+  }
+  for (const v of voices) {
+    const opt = document.createElement("option");
+    opt.value = v;
+    opt.textContent = v;
+    sel.appendChild(opt);
+  }
+
+  const cur = inp.value.trim();
+  if (cur) {
+    if (voices.includes(cur)) sel.value = cur;
+    else sel.selectedIndex = -1;
+  } else if (allowEmpty) {
+    sel.value = "";
+  } else {
+    sel.value = voices[0] || "";
+    if (autoFill) inp.value = sel.value;
+  }
+  sel.style.display = "block";
+}
+
+async function fetchVoices() {
+  voiceTip("正在读取音色列表…");
+  const res = await new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: "listVoices", settings: collect() }, (r) => {
+      resolve(chrome.runtime.lastError ? { error: chrome.runtime.lastError.message } : (r || {}));
+    });
+  });
+  const voices = res.voices || [];
+  if (res.error && !voices.length) { voiceTip("拉取失败：" + res.error, true); return; }
+  if (!voices.length) { voiceTip("接口没有返回音色列表，可手动填写音色名", true); return; }
+
+  fillVoiceSelect("ttsVoiceList", "ttsVoice", voices, false, true);
+  fillVoiceSelect("ttsVoiceUKList", "ttsVoiceUK", voices, true, false);
+
+  if (res.source === "builtin") {
+    voiceTip("接口未提供音色列表（" + (res.error || "无返回") +
+      "），已填入 OpenAI 常用音色，可手动修改", true);
+  } else {
+    voiceTip("已拉取 " + voices.length + " 个音色，选中后会自动填入输入框");
+  }
 }
 
 async function fetchModels() {
@@ -127,10 +191,13 @@ async function test() {
 $("save").addEventListener("click", save);
 $("test").addEventListener("click", test);
 $("fetchModels").addEventListener("click", fetchModels);
+$("fetchVoices").addEventListener("click", fetchVoices);
 $("clear").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "clearCache" }, () => status("缓存已清空"));
 });
 $("modelList").addEventListener("change", (e) => { $("model").value = e.target.value; });
+$("ttsVoiceList").addEventListener("change", (e) => { $("ttsVoice").value = e.target.value; });
+$("ttsVoiceUKList").addEventListener("change", (e) => { $("ttsVoiceUK").value = e.target.value; });
 $("toggleKey").addEventListener("click", () => {
   const inp = $("apiKey");
   const show = inp.type === "password";
@@ -159,7 +226,7 @@ const SAMPLE = "Beautiful morning, isn't it?";
 
 const VOICE_NAMES = {
   "edge-warm": "Edge 温和", "edge-deep": "Edge 播音",
-  local: "本机语音"
+  api: "接口发音", local: "本机语音"
 };
 
 const EDGE_VOICES = {
@@ -178,6 +245,41 @@ async function preview(lang) {
   if (!VOICE_NAMES[voiceId]) voiceId = "edge-warm";
   const rate = Number($("ttsRate").value) || 1;
   previewTip("试听中…");
+
+  if (voiceId === "api") {
+    if (!$("ttsModel").value.trim()) {
+      previewTip("先填写下面的发音模型（如 tts-1 / gpt-4o-mini-tts）", true);
+      return;
+    }
+    const res = await new Promise((resolve) => {
+      chrome.runtime.sendMessage(
+        { type: "apiTts", text: SAMPLE, lang, settings: collect() },
+        (r) => resolve(chrome.runtime.lastError ? { error: chrome.runtime.lastError.message } : (r || {}))
+      );
+    });
+    if (res.error || !res.b64) {
+      previewTip("接口发音没取到音频：" + (res.error || "空音频"), true);
+      return;
+    }
+    const bin = atob(res.b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const objUrl = URL.createObjectURL(new Blob([bytes], { type: res.type || "audio/mpeg" }));
+    try {
+      const a = new Audio(objUrl);
+      a.playbackRate = rate;
+      await a.play();
+      const uk = $("ttsVoiceUK").value.trim();
+      const voice = lang === "en-GB" && uk ? uk : ($("ttsVoice").value.trim() || "alloy");
+      previewTip("已播放：" + (lang === "en-GB" ? "英音" : "美音") + " · 接口发音 · " +
+        voice + " · " + rate + "×");
+    } catch (e) {
+      previewTip("播放失败：" + (e.message || e), true);
+    } finally {
+      setTimeout(() => { try { URL.revokeObjectURL(objUrl); } catch (e) {  } }, 3000);
+    }
+    return;
+  }
 
   if (EDGE_VOICES[voiceId] && !/ Edg\//.test(navigator.userAgent || "")) {
     previewTip("Edge 音色需要 Microsoft Edge 浏览器（Chrome 会被微软拒），面板里会自动改用本机语音", true);

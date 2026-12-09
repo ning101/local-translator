@@ -146,15 +146,52 @@
     <select id="voiceId">
       <option value="edge-warm">Edge 温和 · Libby（英）/ Jenny（美）（推荐）</option>
       <option value="edge-deep">Edge 播音 · Thomas（英）/ Andrew（美），播报腔</option>
+      <option value="api">接口发音 · /v1/audio/speech（需先填写发音模型）</option>
       <option value="local">本机系统语音（完全离线，机器人味重一些）</option>
     </select>
     <div style="font-size:12px;color:#888;margin-top:2px">
-      Edge 神经音色需联网且仅在 Edge 浏览器可用，其他浏览器会自动降级为完全离线的本机语音。
+      Edge 神经音色需联网且仅在 Edge 浏览器可用；接口发音发往下面配置的语音接口；取不到音频时都会自动降级为完全离线的本机语音。
     </div>
     <div class="inline" style="margin-top:8px;align-items:center">
       <button id="previewUK" style="flex:0 0 auto">试听英音</button>
       <button id="previewUS" style="flex:0 0 auto">试听美音</button>
       <span id="previewTip" style="flex:1;font-size:12px;color:#888"></span>
+    </div>
+  </div>
+
+  <div class="field">
+    <label>发音模型 <span>OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts；留空则不启用接口发音</span></label>
+    <input id="ttsModel" placeholder="填写语音模型 ID；填好后把上面的音色切到「接口发音」" />
+  </div>
+
+  <div class="field inline">
+    <div>
+      <label>发音接口地址 <span>留空沿用上面的接口地址</span></label>
+      <input id="ttsEndpoint" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
+    </div>
+    <div>
+      <label>发音 API Key <span>留空沿用上面的 Key</span></label>
+      <input id="ttsApiKey" type="password" placeholder="留空 = 同上" />
+    </div>
+  </div>
+
+  <div class="field inline">
+    <div>
+      <label>接口音色 · 默认/美音 <span>如 alloy、nova；可拉取接口列表</span></label>
+      <input id="ttsVoice" placeholder="alloy" />
+      <select id="ttsVoiceList" style="margin-top:8px; display:none"></select>
+    </div>
+    <div>
+      <label>接口音色 · 英音 <span>留空则与默认音色相同</span></label>
+      <input id="ttsVoiceUK" placeholder="留空 = 同上" />
+      <select id="ttsVoiceUKList" style="margin-top:8px; display:none"></select>
+    </div>
+  </div>
+
+  <div class="field">
+    <div class="inline" style="align-items:center">
+      <button id="fetchVoices" type="button" style="flex:0 0 auto">拉取音色列表</button>
+      <span id="voiceTip" style="flex:1;font-size:12px;color:#888"></span>
     </div>
   </div>
 
