@@ -270,6 +270,9 @@
 
         const vt = panel && panel.querySelector(".lt-voice-btn .lt-vt");
         if (vt) vt.textContent = voiceOf(curVoiceId()).name;
+        if (next.voiceId === "api" && curView && curView.original) {
+          prefetchSpeech(curView.original);
+        }
       }
     });
   } catch (e) {  }
@@ -1212,6 +1215,7 @@
     sub.textContent = snap.sub;
     ask.style.display = snap.askVisible ? "" : "none";
     curView = snap.view;
+    prefetchSpeech(curView.original);
     input.disabled = false;
     input.value = "";
     askBtn.disabled = false;
@@ -2151,7 +2155,7 @@
   }
 
   const ttsCache = new Map();
-  const TTS_CACHE_MAX = 12;
+  const TTS_CACHE_MAX = 24;
 
   function blobUrlOf(b64, type) {
     const bin = atob(b64);
@@ -2195,21 +2199,38 @@
     return lang === "en-GB" && uk ? uk : def;
   }
 
-  async function apiAudioUrl(text, lang) {
+  const audioPending = new Map();
+
+  function apiAudioUrl(text, lang) {
     const voice = apiVoiceFor(lang);
     const key = "api|" + (cfg.ttsEndpoint || "") + "|" + (cfg.ttsModel || "") + "|" +
-      voice + "|" + lang + "|" + text;
+      voice + "|" + text;
     const hit = ttsCache.get(key);
     if (hit) {
       ttsCache.delete(key);
       ttsCache.set(key, hit);
-      return hit;
+      return Promise.resolve(hit);
     }
-    const res = await send({ type: "apiTts", text, lang });
-    if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
-    const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
-    rememberAudio(key, objUrl);
-    return objUrl;
+    if (audioPending.has(key)) return audioPending.get(key);
+    const task = (async () => {
+      const res = await send({ type: "apiTts", text, lang });
+      if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
+      const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
+      rememberAudio(key, objUrl);
+      return objUrl;
+    })().finally(() => { audioPending.delete(key); });
+    audioPending.set(key, task);
+    return task;
+  }
+
+  function prefetchSpeech(text) {
+    if (running || explaining || chatBusy) return;
+    if (curVoiceId() !== "api" || !apiReady()) return;
+    const t = String(text || "").trim().slice(0, 300);
+    if (!t || !/[A-Za-z]/.test(t)) return;
+    for (const lang of ["en-GB", "en-US"]) {
+      apiAudioUrl(t, lang).catch(() => {  });
+    }
   }
 
   function fmtTime(sec) {
@@ -2540,6 +2561,7 @@
 
     setStatus("音色已切到「" + voiceOf(id).name + "」，试听中…");
     const sample = curView && curView.original;
+    if (sample) prefetchSpeech(sample);
     clearTimeout(voiceTryTimer);
     if (sample) voiceTryTimer = setTimeout(() => {
       voiceTryTimer = null;
@@ -2794,6 +2816,7 @@
     sub.textContent = (res.cached ? "缓存 · " : "") + secs + "s";
     askInput.disabled = false;
     askBtn.disabled = false;
+    prefetchSpeech(curView.original);
     rearmHover(150);
   }
 
@@ -2957,7 +2980,11 @@
     const t = String(w || "").trim();
     if (!t || t === prefetchedWord) return;
     prefetchedWord = t;
-    try { send({ type: "quickLook", text: t, lang: cfg.targetLang }); } catch (e) {  }
+    try {
+      send({ type: "quickLook", text: t, lang: cfg.targetLang })
+        .then((r) => { if (r && !r.error) prefetchSpeech(t); })
+        .catch(() => {  });
+    } catch (e) {  }
   }
 
   function showDot(x, y) {

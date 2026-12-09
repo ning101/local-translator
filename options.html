@@ -150,7 +150,7 @@
       <option value="local">本机系统语音（完全离线，机器人味重一些）</option>
     </select>
     <div style="font-size:12px;color:#888;margin-top:2px">
-      Edge 神经音色需联网且仅在 Edge 浏览器可用；接口发音发往下面配置的语音接口；取不到音频时都会自动降级为完全离线的本机语音。
+      Edge 神经音色需联网且仅在 Edge 浏览器可用；接口发音发往下面配置的语音接口，并在解析完成或悬停查询返回后预取英音与美音，不挤占翻译/解析请求，点击即可直接播放；取不到音频时都会自动降级为完全离线的本机语音。
     </div>
     <div class="inline" style="margin-top:8px;align-items:center">
       <button id="previewUK" style="flex:0 0 auto">试听英音</button>
