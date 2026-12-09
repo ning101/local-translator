@@ -7,11 +7,13 @@
   const SKIP_TAGS = ["script", "style", "noscript", "svg", "button", "select", "textarea",
     "input", "img", "video", "audio", "iframe", "canvas"];
   const BLOCK_SEL = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,dd,dt,figcaption,summary";
+  const OWN_UI_SEL = ".lt-tr,.lt-explain,.lt-chat,.lt-selbtn,.lt-pill,.lt-hoverdot,.lt-mini,.lt-voicemenu";
   const INNER_TAGS = ["td", "th", "li", "dd", "dt", "summary", "figcaption"];
 
   const BLOCK_CAP = 600;
   const SCAN_CAP = 1500;
   const FIRST_CHUNK_CHARS = 650;
+  const LIVE_RENDER_CAP = 6000;
 
   let running = false;
   let aborted = false;
@@ -43,6 +45,7 @@
   let panelPos = null;
   let panelSize = null;
   let explaining = false;
+  let explainSeq = 0;
 
   let chatEl = null;
   let chatPos = null;
@@ -95,6 +98,7 @@
         if (settled) return;
         settled = true;
         abortHooks.delete(onAbort);
+        try { if (port) port.disconnect(); } catch (e) {  }
         send({
           type: "translate",
           texts,
@@ -153,6 +157,9 @@
         resolve(v);
       };
       const ex = extra || {};
+      const onRetry = typeof ex.onRetry === "function" ? ex.onRetry : null;
+      const wireExtra = Object.assign({}, ex);
+      delete wireExtra.onRetry;
 
       const fallbackMsg = kind === "ask"
         ? { type: "ask", original: ex.original, lastReply: ex.lastReply, question: text, lang: cfg.targetLang, history: ex.history }
@@ -162,6 +169,7 @@
       const fallback = () => {
         if (settled) return;
         settled = true;
+        try { if (port) port.disconnect(); } catch (e) {  }
         send(fallbackMsg).then((r) => resolve(r));
       };
 
@@ -174,6 +182,10 @@
 
       port.onMessage.addListener((m) => {
         if (!m) return;
+        if (m.retry) {
+          if (onRetry) { try { onRetry(); } catch (e) {  } }
+          return;
+        }
         if (m.error) { finish({ error: m.error }); return; }
         if (m.done) {
           finish({
@@ -195,7 +207,7 @@
       });
 
       try {
-        port.postMessage(Object.assign({ kind, text, lang: cfg.targetLang, sourceLang: cfg.sourceLang }, ex));
+        port.postMessage(Object.assign({ kind, text, lang: cfg.targetLang, sourceLang: cfg.sourceLang }, wireExtra));
       } catch (e) {
         fallback();
       }
@@ -458,7 +470,7 @@
     for (const el of all) {
       if (entries.length >= SCAN_CAP) break;
       if (el.dataset.ltDone === "1") continue;
-      if (el.closest(".lt-tr,.lt-explain,.lt-chat,.lt-pill,.lt-hoverdot,.lt-mini,.lt-voicemenu")) continue;
+      if (el.closest(OWN_UI_SEL)) continue;
 
       const t = el.textContent;
       if (!matchesSourceLang(t)) continue;
@@ -471,6 +483,10 @@
 
       entries.push({ el, tier: viewportTier(r, vh) });
     }
+    return finishCollect(entries);
+  }
+
+  function finishCollect(entries) {
     morePending = entries.length > BLOCK_CAP;
     return prioritizeByViewport(entries);
   }
@@ -506,7 +522,7 @@
       const t = el.textContent;
       if (!matchesSourceLang(t)) continue;
 
-      if (el.closest(".lt-tr,.lt-explain,.lt-chat,.lt-selbtn,.lt-pill,.lt-hoverdot,.lt-mini,.lt-voicemenu")) continue;
+      if (el.closest(OWN_UI_SEL)) continue;
       if (el.closest("pre,code,textarea,[contenteditable='true']")) continue;
 
       const r = visibleRect(el);
@@ -515,8 +531,7 @@
       entries.push({ el, tier: viewportTier(r, vh) });
       pickedSet.add(el);
     }
-    morePending = entries.length > BLOCK_CAP;
-    return prioritizeByViewport(entries);
+    return finishCollect(entries);
   }
 
   function hideOrig(el, inner) {
@@ -1043,6 +1058,11 @@
       el.classList.add("is-resizing");
 
       const onMove = (ev) => {
+        if (!el.isConnected) {
+          document.removeEventListener("mousemove", onMove, true);
+          document.removeEventListener("mouseup", onUp, true);
+          return;
+        }
         let left = start.left, top = start.top;
         let w = start.w, h = start.h;
         const dx = ev.clientX - ax, dy = ev.clientY - ay;
@@ -1080,6 +1100,7 @@
       const onUp = () => {
         document.removeEventListener("mousemove", onMove, true);
         document.removeEventListener("mouseup", onUp, true);
+        if (!el.isConnected) return;
         el.classList.remove("is-resizing");
         if (!onDone) return;
         const rect = el.getBoundingClientRect();
@@ -1110,6 +1131,7 @@
     closeVoiceMenu();
     hideSelBtn();
     hideMini();
+    cancelHover();
     syncHoverBinding();
   }
 
@@ -1132,12 +1154,17 @@
     if (body.querySelector(".lt-loading")) return null;
     if (body.querySelector(".lt-err")) return null;
 
+    const title = panel.querySelector(".lt-title");
+    const sub = panel.querySelector(".lt-sub");
+    const ask = panel.querySelector(".lt-ask");
+    if (!title || !sub || !ask) return null;
+
     const tmp = document.createElement("div");
     tmp.innerHTML = body.innerHTML;
     tmp.querySelectorAll(".lt-player").forEach((n) => n.remove());
     return {
-      title: panel.querySelector(".lt-title").textContent,
-      sub: panel.querySelector(".lt-sub").textContent,
+      title: title.textContent,
+      sub: sub.textContent,
       html: tmp.innerHTML,
       scrollTop: body.scrollTop,
       view: {
@@ -1145,7 +1172,7 @@
         reply: curView.reply,
         history: (curView.history || []).slice()
       },
-      askVisible: panel.querySelector(".lt-ask").style.display !== "none"
+      askVisible: ask.style.display !== "none"
     };
   }
 
@@ -1170,15 +1197,20 @@
     const snap = navStack.pop();
     if (!snap || !panel) return;
     const body = panel.querySelector(".lt-explain-body");
-    body.innerHTML = snap.html;
-    panel.querySelector(".lt-title").textContent = snap.title;
-    panel.querySelector(".lt-sub").textContent = snap.sub;
-    panel.querySelector(".lt-ask").style.display = snap.askVisible ? "" : "none";
-    curView = snap.view;
+    const title = panel.querySelector(".lt-title");
+    const sub = panel.querySelector(".lt-sub");
+    const ask = panel.querySelector(".lt-ask");
     const input = panel.querySelector(".lt-ask input");
+    const askBtn = panel.querySelector(".lt-ask-btn");
+    if (!body || !title || !sub || !ask || !input || !askBtn) return;
+    body.innerHTML = snap.html;
+    title.textContent = snap.title;
+    sub.textContent = snap.sub;
+    ask.style.display = snap.askVisible ? "" : "none";
+    curView = snap.view;
     input.disabled = false;
     input.value = "";
-    panel.querySelector(".lt-ask-btn").disabled = false;
+    askBtn.disabled = false;
     body.scrollTop = snap.scrollTop || 0;
     stopAudio();
     syncPlayerPresence();
@@ -1275,10 +1307,17 @@
 
   function makeFloatDraggable(el, opt) {
     const head = el.querySelector(".lt-explain-head");
+    if (!head) return;
     let sx = 0, sy = 0, ox = 0, oy = 0, dragging = false;
 
     const onMove = (e) => {
       if (!dragging) return;
+      if (!el.isConnected) {
+        dragging = false;
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        return;
+      }
       const w = el.offsetWidth;
       const h = el.offsetHeight;
       let left = ox + (e.clientX - sx);
@@ -1296,6 +1335,7 @@
       dragging = false;
       document.removeEventListener("mousemove", onMove, true);
       document.removeEventListener("mouseup", onUp, true);
+      if (!el.isConnected) return;
       el.classList.remove("is-drag");
       const pos = { left: parseInt(el.style.left, 10) || 0, top: parseInt(el.style.top, 10) || 0 };
       if (opt.onMoveEnd) opt.onMoveEnd(pos);
@@ -1385,11 +1425,16 @@
     panel.querySelector(".lt-ask input").addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); askQuestion(); }
     });
-    panel.querySelector(".lt-copy").onclick = () => {
-      const txt = panel.querySelector(".lt-explain-body").textContent;
+    const copyBtn = panel.querySelector(".lt-copy");
+    copyBtn.onclick = () => {
+      const bodyEl = panel.querySelector(".lt-explain-body");
+      if (!bodyEl) return;
+      const txt = bodyEl.textContent;
       navigator.clipboard.writeText(txt).then(() => {
-        panel.querySelector(".lt-copy").textContent = "已复制";
-        setTimeout(() => { if (panel) panel.querySelector(".lt-copy").textContent = "复制"; }, 1200);
+        if (panel && copyBtn.isConnected) copyBtn.textContent = "已复制";
+        setTimeout(() => {
+          if (panel && copyBtn.isConnected) copyBtn.textContent = "复制";
+        }, 1200);
       }).catch(() => {});
     };
     const body = panel.querySelector(".lt-explain-body");
@@ -1518,6 +1563,12 @@
 
     const onMove = (e) => {
       if (!dragging) return;
+      if (!chatEl || !chatEl.isConnected) {
+        dragging = false;
+        document.removeEventListener("mousemove", onMove, true);
+        document.removeEventListener("mouseup", onUp, true);
+        return;
+      }
       const next = Math.max(CHAT_INPUT_MIN, Math.min(CHAT_INPUT_MAX, sh + (sy - e.clientY)));
       input.style.height = next + "px";
       e.preventDefault();
@@ -1528,6 +1579,7 @@
       dragging = false;
       document.removeEventListener("mousemove", onMove, true);
       document.removeEventListener("mouseup", onUp, true);
+      if (!input.isConnected) return;
       chatInputHeight = Math.max(CHAT_INPUT_MIN, Math.min(CHAT_INPUT_MAX, Math.round(input.offsetHeight)));
       try { chrome.storage.local.set({ chatInputHeight }); } catch (e) {  }
     };
@@ -2323,6 +2375,8 @@
     pendingSeek = null;
     draggingBar = false;
     playerBusy = false;
+    clearTimeout(voiceTryTimer);
+    voiceTryTimer = null;
     try {
       if (window.speechSynthesis) speechSynthesis.cancel();
     } catch (e) {  }
@@ -2403,8 +2457,12 @@
   }
 
   let voiceMenu = null;
+  let voiceBindTimer = null;
+  let voiceTryTimer = null;
 
   function closeVoiceMenu() {
+    clearTimeout(voiceBindTimer);
+    voiceBindTimer = null;
     if (voiceMenu) { voiceMenu.remove(); voiceMenu = null; }
     document.removeEventListener("mousedown", onVoiceOutside, true);
     document.removeEventListener("scroll", closeVoiceMenu, true);
@@ -2440,7 +2498,11 @@
 
     setStatus("音色已切到「" + voiceOf(id).name + "」，试听中…");
     const sample = curView && curView.original;
-    if (sample) setTimeout(() => speak(sample, lastAccent, null), 80);
+    clearTimeout(voiceTryTimer);
+    if (sample) voiceTryTimer = setTimeout(() => {
+      voiceTryTimer = null;
+      speak(sample, lastAccent, null);
+    }, 80);
   }
 
   function openVoiceMenu(btn) {
@@ -2479,7 +2541,9 @@
 
     voiceMenu = menu;
 
-    setTimeout(() => {
+    voiceBindTimer = setTimeout(() => {
+      voiceBindTimer = null;
+      if (!voiceMenu) return;
       document.addEventListener("mousedown", onVoiceOutside, true);
       document.addEventListener("scroll", closeVoiceMenu, true);
     }, 0);
@@ -2598,6 +2662,7 @@
   }
 
   async function runExplain(text, fresh) {
+    const seq = ++explainSeq;
     hideMini();
 
     clearSelection();
@@ -2631,22 +2696,37 @@
 
     let streamMd = null;
     let pendingText = "";
+    let lastDrawn = "";
     let lastDraw = 0;
     const drawStream = (partial) => {
-      if (!panel) return;
+      if (seq !== explainSeq || !panel) return;
       if (!streamMd) {
         paintExplain(text, "");
         streamMd = panel.querySelector(".lt-explain-body .lt-md");
         sub.textContent = "生成中";
       }
       pendingText = partial;
+      const viewText = pendingText.length > LIVE_RENDER_CAP
+        ? pendingText.slice(0, LIVE_RENDER_CAP) + "\n…（流式预览已截断，完整内容见生成结果）"
+        : pendingText;
+      if (viewText === lastDrawn) return;
       const now = Date.now();
       if (now - lastDraw < 90) return;
       lastDraw = now;
-      if (streamMd) streamMd.innerHTML = mdToHtml(pendingText);
+      lastDrawn = viewText;
+      if (streamMd) streamMd.innerHTML = mdToHtml(viewText);
     };
-    const res = await streamAsk("explain", text, drawStream);
+    const res = await streamAsk("explain", text, drawStream, {
+      onRetry: () => {
+        if (seq !== explainSeq || !panel) return;
+        pendingText = "";
+        lastDrawn = "";
+        if (streamMd) streamMd.innerHTML = "";
+        sub.textContent = "重试中";
+      }
+    });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    if (seq !== explainSeq) return;
     explaining = false;
     if (!panel) return;
 
@@ -2863,6 +2943,8 @@
   let miniWord = "";
   let miniSeq = 0;
   let miniHideTimer = null;
+  let miniCloseTimer = null;
+  let miniFadeTimer = null;
   let miniExpire = null;
   let miniOver = false;
   let miniAudio = null;
@@ -2878,8 +2960,12 @@
   function hideMini() {
     miniSeq++;
     clearTimeout(miniHideTimer);
+    clearTimeout(miniCloseTimer);
+    clearTimeout(miniFadeTimer);
     clearTimeout(miniExpire);
     miniHideTimer = null;
+    miniCloseTimer = null;
+    miniFadeTimer = null;
     miniExpire = null;
     miniOver = false;
     if (miniEl) { miniEl.remove(); miniEl = null; }
@@ -2889,7 +2975,7 @@
   }
 
   function scheduleHideMini(delay) {
-    if (!miniEl) return;
+    if (!miniEl || miniCloseTimer || miniFadeTimer) return;
     clearTimeout(miniHideTimer);
     miniHideTimer = setTimeout(() => {
       if (miniOver) return;
@@ -3016,9 +3102,23 @@
     el.addEventListener("mouseenter", () => {
       miniOver = true;
       clearTimeout(miniHideTimer);
+      clearTimeout(miniCloseTimer);
+      clearTimeout(miniFadeTimer);
       clearTimeout(miniExpire);
+      miniCloseTimer = null;
+      miniFadeTimer = null;
+      el.classList.remove("is-closing");
     });
-    el.addEventListener("mouseleave", () => { miniOver = false; scheduleHideMini(240); });
+    el.addEventListener("mouseleave", () => {
+      if (!miniEl || miniCloseTimer || miniFadeTimer) return;
+      miniOver = false;
+      miniCloseTimer = setTimeout(() => {
+        miniCloseTimer = null;
+        if (!miniEl) return;
+        el.classList.add("is-closing");
+        miniFadeTimer = setTimeout(() => hideMini(), 500);
+      }, 1000);
+    });
 
     document.documentElement.appendChild(el);
     miniEl = el;
@@ -3089,6 +3189,11 @@
       clearTimeout(hoverTimer);
       clearTimeout(hoverDotTimer);
       clearTimeout(miniHideTimer);
+      clearTimeout(miniCloseTimer);
+      clearTimeout(miniFadeTimer);
+      miniCloseTimer = null;
+      miniFadeTimer = null;
+      if (miniEl) miniEl.classList.remove("is-closing");
       hoverTimer = null;
       hoverWord = "";
       hideDot();

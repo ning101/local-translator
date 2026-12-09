@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "本地模型翻译",
-  "version": "1.12.7",
+  "version": "1.12.8",
   "description": "调用本地或自建 OpenAI 兼容模型接口做网页双语翻译与语法解析。请求只发往你自己配置的接口，不经过任何第三方；发音可切换为离线本机语音。",
   "permissions": [
     "storage",

@@ -86,6 +86,22 @@ function looksLikeHtml(s) {
   return /^\s*<(!doctype|html|head|body)/i.test(String(s || ""));
 }
 
+function parseRaw(res, raw) {
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch (e) {  }
+  return { res, raw, data };
+}
+
+function makeThrottledPush(intervalMs, emit) {
+  let last = 0;
+  return (acc) => {
+    const now = Date.now();
+    if (now - last < intervalMs) return;
+    last = now;
+    emit(acc);
+  };
+}
+
 let settingsCache = null;
 let settingsAt = 0;
 
@@ -159,6 +175,21 @@ async function cacheGet(key) {
   return v;
 }
 
+async function withKv(mode, useStore, value) {
+  let db;
+  try { db = await idb(); } catch (e) { return value; }
+  return new Promise((resolve) => {
+    let tx;
+    try { tx = db.transaction("kv", mode); } catch (e) { resolve(value); return; }
+    let store;
+    try { store = tx.objectStore("kv"); } catch (e) { resolve(value); return; }
+    tx.oncomplete = () => resolve(value);
+    tx.onerror = () => resolve(value);
+    tx.onabort = () => resolve(value);
+    try { useStore(store); } catch (e) { resolve(value); }
+  });
+}
+
 async function cacheGetMany(keys) {
   const out = new Array(keys.length).fill(null);
   if (!keys.length) return out;
@@ -176,13 +207,7 @@ async function cacheGetMany(keys) {
   });
   if (!slots.size) return out;
 
-  let db;
-  try { db = await idb(); } catch (e) { return out; }
-  return new Promise((resolve) => {
-    let tx;
-    try { tx = db.transaction("kv", "readonly"); } catch (e) { resolve(out); return; }
-    const store = tx.objectStore("kv");
-
+  return withKv("readonly", (store) => {
     for (const [k, idxs] of slots) {
       const r = store.get(k);
       r.onsuccess = () => {
@@ -192,10 +217,7 @@ async function cacheGetMany(keys) {
         for (const i of idxs) out[i] = v;
       };
     }
-    tx.oncomplete = () => resolve(out);
-    tx.onerror = () => resolve(out);
-    tx.onabort = () => resolve(out);
-  });
+  }, out);
 }
 
 async function cacheSet(key, val) {
@@ -205,31 +227,14 @@ async function cacheSet(key, val) {
 async function cacheSetMany(pairs) {
   if (!pairs.length) return;
   for (const [k, v] of pairs) memPut(k, v);
-  let db;
-  try { db = await idb(); } catch (e) { return; }
-  return new Promise((resolve) => {
-    let tx;
-    try { tx = db.transaction("kv", "readwrite"); } catch (e) { resolve(); return; }
-    const store = tx.objectStore("kv");
+  await withKv("readwrite", (store) => {
     for (const [k, v] of pairs) store.put(v, k);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
-    tx.onabort = () => resolve();
   });
 }
 
 async function cacheClear() {
   memCache.clear();
-  let db;
-  try { db = await idb(); } catch (e) { return; }
-  return new Promise((resolve) => {
-    let tx;
-    try { tx = db.transaction("kv", "readwrite"); } catch (e) { resolve(); return; }
-    tx.objectStore("kv").clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => resolve();
-    tx.onabort = () => resolve();
-  });
+  await withKv("readwrite", (store) => { store.clear(); });
 }
 
 function apiUrls(endpoint) {
@@ -284,9 +289,7 @@ async function postJSON(url, body, ctrl, apiKey) {
     signal: ctrl.signal
   });
   const raw = await res.text().catch(() => "");
-  let data = null;
-  try { data = raw ? JSON.parse(raw) : null; } catch (e) {  }
-  return { res, raw, data };
+  return parseRaw(res, raw);
 }
 
 async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
@@ -305,17 +308,12 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
 
   if (!res.ok || ct.indexOf("event-stream") < 0) {
     const raw = await res.text().catch(() => "");
-    let data = null;
-    try { data = raw ? JSON.parse(raw) : null; } catch (e) {  }
-    return { res, raw, data };
+    return parseRaw(res, raw);
   }
 
   if (!res.body) {
-
     const raw = await res.text().catch(() => "");
-    let data = null;
-    try { data = raw ? JSON.parse(raw) : null; } catch (e) {  }
-    return { res, raw, data };
+    return parseRaw(res, raw);
   }
 
   const reader = res.body.getReader();
@@ -1182,10 +1180,23 @@ function edgeConnect() {
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("Edge 连接超时")), 9000);
-      ws.onopen = () => { clearTimeout(timer); resolve(); };
-      ws.onerror = () => { clearTimeout(timer); reject(new Error("Edge 连不上")); };
-      ws.onclose = () => { clearTimeout(timer); reject(new Error("Edge 握手被拒绝")); };
+      let settled = false;
+      const fail = (msg) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try { ws.close(); } catch (e) {  }
+        reject(new Error(msg));
+      };
+      const timer = setTimeout(() => fail("Edge 连接超时"), 9000);
+      ws.onopen = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      ws.onerror = () => fail("Edge 连不上");
+      ws.onclose = () => fail("Edge 握手被拒绝");
     });
 
     ws.onmessage = (ev) => {
@@ -1240,6 +1251,7 @@ async function edgeTTS(text, voice, lang) {
       reject: (e) => { clearTimeout(timer); reject(e); }
     });
   });
+  done.catch(() => {  });
   try {
     ws.send("X-RequestId:" + id + "\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n" +
       edgeSsml(t, voice, lang || "en-US"));
@@ -1277,11 +1289,11 @@ async function listModels(settings) {
   try {
     res = await fetch(url, { headers: { Authorization: authHeader(s.apiKey) }, signal: ctrl.signal });
   } catch (e) {
-    clearTimeout(timer);
     if (e && e.name === "AbortError") throw new Error("拉取模型列表超时（15 秒）");
     throw new Error("连不上 " + url + "。请检查设置里的接口地址和服务端状态");
+  } finally {
+    clearTimeout(timer);
   }
-  clearTimeout(timer);
   const raw = await res.text().catch(() => "");
 
   if (looksLikeHtml(raw)) {
@@ -1312,9 +1324,16 @@ function sectionsOk(reply, word) {
   const need = word
     ? ["释义|Meaning|Definition", "记忆|Memory", "近义词|Synonyms", "搭配|Collocations", "例句|Examples"]
     : ["译文|Translation", "重要表达|Key Expressions", "难点|Nuances|Notes", "结构|Structure"];
+  const headings = text.split("\n").map((line) => line
+    .replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s*/, "")
+    .replace(/^\s*[*_-]+|[*_-]+\s*$/g, "")
+    .replace(/^[【\[（(]|[】\]）)]$/g, "")
+    .trim()
+  ).filter(Boolean);
   let hit = 0;
   for (const h of need) {
-    if (new RegExp("^#{2,4}\\s*(?:" + h + ")", "im").test(text)) hit += 1;
+    const re = new RegExp("^(?:" + h + ")", "i");
+    if (headings.some((line) => re.test(line))) hit += 1;
   }
   return hit >= (word ? 3 : 2);
 }
@@ -1410,14 +1429,12 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   }
 
   const mt = Math.max(word ? 1600 : 2000, Math.min(6000, Number(s.maxTokens) || 0));
-  let lastPush = 0;
-  const push = (acc) => {
-    if (!onDelta) return;
-    const now = Date.now();
-    if (now - lastPush < 60) return;
-    lastPush = now;
+  const push = makeThrottledPush(60, (acc) => {
     const view = stripThinkLive(acc);
     if (view) onDelta(view);
+  });
+  const signalRetry = () => {
+    if (onDelta) { try { onDelta("", { retry: true }); } catch (e) {  } }
   };
 
   let r = await callModelMeta(explainPromptFor(t, target, clipped.clipped, src), s, {
@@ -1427,8 +1444,9 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   let truncated = !!r.truncated;
 
   if (!truncated && (!reply.trim() || reply.trim().length < 20 || !sectionsOk(reply, word))) {
+    signalRetry();
     const r2 = await callModelMeta(explainCompactPrompt(t, target, clipped.clipped, src), s, {
-      system: sys, maxTokens: mt, onDelta: onDelta ? push : null, signal, noThink: true
+      system: sys, maxTokens: mt, signal, noThink: true
     });
     reply = r2.text || "";
     truncated = !!r2.truncated;
@@ -1436,6 +1454,7 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
 
   if (truncated) {
     const mt2 = Math.min(8192, Math.max(mt + 800, Math.round(mt * 1.25)));
+    signalRetry();
     const r3 = await callModelMeta(explainCompactPrompt(t, target, clipped.clipped, src), s, {
       system: sys, maxTokens: mt2, signal, noThink: true
     });
@@ -1661,8 +1680,8 @@ chrome.runtime.onConnect.addListener((port) => {
       const k = (kind === "quickLook" || kind === "ask" || kind === "chat") ? kind : "explain";
       try {
         const s = await getSettings();
-        const res = await answerStream(k, msg && msg.text, msg && msg.lang, s, (partial) => {
-          post({ kind: k, text: partial, streaming: true });
+        const res = await answerStream(k, msg && msg.text, msg && msg.lang, s, (partial, meta) => {
+          post({ kind: k, text: partial, streaming: true, retry: !!(meta && meta.retry) });
         }, {
           original: msg && msg.original,
           lastReply: msg && msg.lastReply,
@@ -1733,15 +1752,10 @@ async function askAnswer(original, lastReply, question, lang, settings, history,
   const s = settings || (await getSettings());
   const target = targetName(lang || s.targetLang);
   const mt = Math.min(4000, Math.max(1200, Number(s.maxTokens) || 2000));
-  let lastPush = 0;
-  const push = (acc) => {
-    if (!onDelta) return;
-    const now = Date.now();
-    if (now - lastPush < 60) return;
-    lastPush = now;
+  const push = makeThrottledPush(60, (acc) => {
     const v = stripThinkLive(acc);
     if (v) onDelta(v);
-  };
+  });
   const call = (messages) => callModelMeta("", s, {
     messages, maxTokens: mt, onDelta: onDelta ? push : null, signal, noThink: true
   });
@@ -1769,7 +1783,7 @@ const CHAT_STYLE_HINTS = {
 };
 
 function chatTargetSystem(sourceLang, target, style, extraRule) {
-  const hint = CHAT_STYLE_HINTS[style] || "";
+  const hint = Object.prototype.hasOwnProperty.call(CHAT_STYLE_HINTS, style) ? CHAT_STYLE_HINTS[style] : "";
   const src = sourceName(sourceLang);
   const reverseLang = (src !== "自动检测" && src !== target)
     ? src
@@ -1819,15 +1833,10 @@ async function chatAnswer(question, lang, settings, history, page, style, onDelt
   const target = targetName(lang || s.targetLang);
   if (!String(question || "").trim()) return { text: "" };
   const mt = Math.min(4000, Math.max(1600, Number(s.maxTokens) || 2000));
-  let lastPush = 0;
-  const push = (acc) => {
-    if (!onDelta) return;
-    const now = Date.now();
-    if (now - lastPush < 60) return;
-    lastPush = now;
+  const push = makeThrottledPush(60, (acc) => {
     const v = stripThinkLive(acc);
     if (v) onDelta(v);
-  };
+  });
   const call = (messages) => callModelMeta("", s, {
     messages, maxTokens: mt, onDelta: onDelta ? push : null, signal, noThink: true
   });
@@ -1934,8 +1943,9 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
 function buildContextMenus() {
 
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: "lt-explain", title: "用本地模型解析这段", contexts: ["selection"] });
-    chrome.contextMenus.create({ id: "lt-translate", title: "翻译选中内容", contexts: ["selection"] });
+    const ignoreLastError = () => { void chrome.runtime.lastError; };
+    chrome.contextMenus.create({ id: "lt-explain", title: "用本地模型解析这段", contexts: ["selection"] }, ignoreLastError);
+    chrome.contextMenus.create({ id: "lt-translate", title: "翻译选中内容", contexts: ["selection"] }, ignoreLastError);
 
     chrome.contextMenus.create({ id: PAGE_MENU_ID, title: PAGE_MENU_TITLE_OFF, contexts: ["all"] }, () => {
       void chrome.runtime.lastError;
