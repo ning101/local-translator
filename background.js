@@ -15,16 +15,33 @@ const DEFAULTS = {
   selectionButton: true,
   hoverExplain: false,
   speechSource: "online",
-  voiceId: "edge-warm",
+  voiceId: "edge",
+  edgeVoice: "en-US-JennyNeural",
+  edgeVoiceUK: "",
+  edgeVoiceLangs: {},
+  localVoice: "",
+  localVoiceUK: "",
+  localVoiceLangs: {},
   ttsRate: 1,
   ttsEndpoint: "",
   ttsModel: "",
-  ttsVoice: "alloy",
+  ttsVoice: "",
   ttsVoiceUK: "",
+  ttsVoiceLangs: {},
   ttsApiKey: ""
 };
 
 const LEGACY_VOICES = ["auto", "oxford", "xiaomei", "yaya", "youdao", "edge-f", "edge-m"];
+const LEGACY_EDGE_PRESETS = {
+  "edge-warm": ["en-US-JennyNeural", "en-GB-LibbyNeural"],
+  "edge-deep": ["en-US-AndrewNeural", "en-GB-ThomasNeural"]
+};
+// 这几个英音音色已从 Edge 免费在线接口下架，继续用会合成不出音频，静默改回现役音色
+const DEAD_EDGE_VOICES = {
+  "en-GB-AlfieNeural": "en-GB-SoniaNeural",
+  "en-GB-ElliotNeural": "en-GB-SoniaNeural",
+  "en-GB-NoemiNeural": "en-GB-SoniaNeural"
+};
 const ORIGIN_RULE_ID = 9101;
 
 function endpointDomain(endpoint) {
@@ -119,11 +136,32 @@ async function getSettings() {
   const now = Date.now();
   if (settingsCache && now - settingsAt < 5000) return settingsCache;
   const got = await chrome.storage.local.get("settings");
-  const s = Object.assign({}, DEFAULTS, got.settings || {});
+  const stored = got.settings || {};
+  const s = Object.assign({}, DEFAULTS, stored);
 
-  if (!s.voiceId) s.voiceId = s.speechSource === "local" ? "local" : "edge-warm";
-  if (LEGACY_VOICES.includes(s.voiceId)) s.voiceId = "edge-warm";
+  const preset = LEGACY_EDGE_PRESETS[stored.voiceId];
+  if (preset) {
+    if (!String(stored.edgeVoice || "").trim()) s.edgeVoice = preset[0];
+    if (!String(stored.edgeVoiceUK || "").trim()) s.edgeVoiceUK = preset[1];
+    s.voiceId = "edge";
+  }
+  if (LEGACY_VOICES.includes(s.voiceId)) s.voiceId = "edge";
+  if (!["api", "edge", "local"].includes(s.voiceId)) {
+    s.voiceId = s.speechSource === "local" ? "local" : "edge";
+  }
   s.speechSource = s.voiceId === "local" ? "local" : "online";
+  const deadUK = DEAD_EDGE_VOICES[String(s.edgeVoiceUK || "").trim()];
+  if (deadUK) s.edgeVoiceUK = deadUK;
+  const deadUS = DEAD_EDGE_VOICES[String(s.edgeVoice || "").trim()];
+  if (deadUS) s.edgeVoice = deadUS;
+  if (s.edgeVoiceLangs && typeof s.edgeVoiceLangs === "object") {
+    const langs = {};
+    for (const k of Object.keys(s.edgeVoiceLangs)) {
+      const v = String(s.edgeVoiceLangs[k] || "").trim();
+      if (v) langs[k] = DEAD_EDGE_VOICES[v] || v;
+    }
+    s.edgeVoiceLangs = langs;
+  }
   const rawConc = (s.concurrency === "" || s.concurrency == null) ? 0 : Math.round(Number(s.concurrency));
   s.concurrency = (rawConc >= 0 && rawConc <= 6) ? rawConc : 0;
 
@@ -1263,6 +1301,10 @@ async function edgeTTS(text, voice, lang) {
   const ws = await edgeConnect();
   const id = edgeRandomId();
   const chunks = [];
+  // SSML 的 xml:lang 跟着音色自己的地区走（zh-HK-xxx 就按 zh-HK 合成），
+  // 调用方传的 lang 只作兜底
+  const m = String(voice || "").match(/^([a-z]{2,3})-([A-Za-z]{2})-/);
+  const ssmlLang = m ? m[1] + "-" + m[2] : (lang || "en-US");
   const done = new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       edgePending.delete(id);
@@ -1277,7 +1319,7 @@ async function edgeTTS(text, voice, lang) {
   done.catch(() => {  });
   try {
     ws.send("X-RequestId:" + id + "\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n" +
-      edgeSsml(t, voice, lang || "en-US"));
+      edgeSsml(t, voice, ssmlLang));
     await done;
   } catch (e) {
 
@@ -1329,6 +1371,19 @@ function speechError(status, buf) {
   return head + (msg || "接口没有返回音频") + statusHint(status);
 }
 
+// 语言标签 → 设置页存的「翻译支持语言」key（zh-TW 与 zh 分开存）
+function speechLangKey(lang) {
+  const t = String(lang || "").trim().toLowerCase().replace(/_/g, "-");
+  if (!t) return "";
+  const base = t.split("-")[0];
+  if (!base) return "";
+  if (base === "en") return "en";
+  if (base === "zh" || base === "cmn" || base === "yue") {
+    return /-(tw|hk|mo)($|-)/.test(t) || /-hant/.test(t) || base === "yue" ? "zh-TW" : "zh";
+  }
+  return base;
+}
+
 async function speechTTS(text, lang, settings) {
   const s = Object.assign({}, await getSettings(), settings || {});
   const t = String(text || "").trim().slice(0, 2000);
@@ -1338,9 +1393,20 @@ async function speechTTS(text, lang, settings) {
   const ep = String(s.ttsEndpoint || s.endpoint || "").trim();
   if (!ep) throw new Error("请先在设置页填写接口地址或发音接口地址");
   const url = apiUrls(ep).speech;
+  const langTag = String(lang || "").trim();
+  const base = speechLangKey(langTag);
   const uk = String(s.ttsVoiceUK || "").trim();
-  const def = String(s.ttsVoice || "").trim() || "alloy";
-  const voice = /^en-GB$/i.test(String(lang || "")) && uk ? uk : def;
+  const def = String(s.ttsVoice || "").trim();
+  const langs = (s.ttsVoiceLangs && typeof s.ttsVoiceLangs === "object") ? s.ttsVoiceLangs : {};
+  const langVoice = base && base !== "en"
+    ? String(langs[base] || langs[langTag] || "").trim()
+    : "";
+  const voice = /^en-GB$/i.test(langTag) && uk ? uk : (langVoice || def);
+  if (!voice) {
+    throw new Error(base && base !== "en"
+      ? "还没有选择「" + (base === "zh-TW" ? "繁体中文" : base) + "」的接口音色：请先在设置页拉取音色列表并选择"
+      : "还没有选择接口音色：请先在设置页拉取音色列表，再选美音音色");
+  }
 
   const body = { model, input: t, voice, response_format: "mp3" };
   const ctrl = new AbortController();
@@ -1377,26 +1443,50 @@ async function speechTTS(text, lang, settings) {
   return { b64: btoa(bin), type, bytes: bytes.length };
 }
 
-const OPENAI_TTS1_VOICES = ["alloy", "ash", "coral", "echo", "fable", "onyx", "nova", "sage", "shimmer"];
-const OPENAI_TTS_VOICES = OPENAI_TTS1_VOICES.concat(["ballad", "verse", "marin", "cedar"]);
-
-function builtinVoices(model) {
-  const m = String(model || "").toLowerCase();
-  return /tts-1/.test(m) ? OPENAI_TTS1_VOICES.slice() : OPENAI_TTS_VOICES.slice();
+// 只把接口真正返回的音色带给页面；页面再按语言/口音自动分到美音、英音下拉。
+// 返回的 lang 只是接口元数据里的线索，缺失时由页面按音色名推断。
+// 接口元数据里的语言/口音字段可能混着性别、风格等值，只挑像语言标签的
+function looksLikeLang(v) {
+  const s = String(v || "").trim();
+  if (!s) return false;
+  if (/^[a-z]{2,3}([-_][a-z0-9]{2,8})?$/i.test(s)) return true;
+  return /\b(english|american|british|britain|australian|canadian|irish|indian|new\s*zealand|south\s*african|united\s*states|united\s*kingdom)\b/i.test(s);
 }
 
-function voiceNamesOf(data) {
+function voiceLangOf(v) {
+  const cands = [v.accent, v.Accent, v.lang, v.language, v.locale, v.Locale,
+    v.language_code, v.languageCode, v.LanguageCode];
+  if (v.labels && typeof v.labels === "object") {
+    cands.unshift(v.labels.accent);
+    cands.push(v.labels.language, v.labels.locale);
+  }
+  for (const c of cands) {
+    if (typeof c === "string" && looksLikeLang(c)) return c.trim();
+  }
+  return "";
+}
+
+function voiceEntriesOf(data) {
   const out = [];
+  const at = new Map();
   const push = (v) => {
+    let id = "";
+    let lang = "";
     if (typeof v === "string") {
-      const s = v.trim();
-      if (s) out.push(s);
+      id = v.trim();
+    } else if (v && typeof v === "object") {
+      const name = v.id || v.voice_id || v.voice || v.value || v.name || v.Id || v.ShortName;
+      if (typeof name === "string" && name.trim()) id = name.trim();
+      lang = voiceLangOf(v);
+    }
+    if (!id) return;
+    if (at.has(id)) {
+      const hit = out[at.get(id)];
+      if (!hit.lang && lang) hit.lang = lang;
       return;
     }
-    if (v && typeof v === "object") {
-      const s = v.id || v.name || v.voice || v.voice_id || v.value;
-      if (typeof s === "string" && s.trim()) out.push(s.trim());
-    }
+    at.set(id, out.length);
+    out.push({ id, lang });
   };
   const addArr = (arr) => { if (Array.isArray(arr)) for (const v of arr) push(v); };
   if (Array.isArray(data)) {
@@ -1409,11 +1499,14 @@ function voiceNamesOf(data) {
     addArr(data.voice_list);
     if (data.voices && !Array.isArray(data.voices) && typeof data.voices === "object") {
       for (const k of Object.keys(data.voices)) {
-        if (k) out.push(k);
+        if (!k) continue;
+        const v = data.voices[k];
+        push(v && typeof v === "object" ? Object.assign({}, v, { id: k })
+          : { id: k, lang: typeof v === "string" ? v : "" });
       }
     }
   }
-  return Array.from(new Set(out));
+  return out;
 }
 
 function voiceListUrls(endpoint, model) {
@@ -1469,7 +1562,7 @@ async function listVoices(settings) {
     }
     let data;
     try { data = JSON.parse(raw); } catch (e) { lastErr = "返回内容不是 JSON"; continue; }
-    const voices = voiceNamesOf(data);
+    const voices = voiceEntriesOf(data);
     if (voices.length) return { voices, source: "api", url };
     if (data && data.error) {
       lastErr = typeof data.error === "string" ? data.error : (data.error.message || "接口报错");
@@ -1478,9 +1571,9 @@ async function listVoices(settings) {
     }
   }
 
+  // 不在本地伪造音色：拉不到就返回空，由用户决定是否手填音色名
   return {
-    voices: builtinVoices(model),
-    source: "builtin",
+    voices: [],
     error: lastErr || "接口没有提供音色列表",
     tried: urls
   };

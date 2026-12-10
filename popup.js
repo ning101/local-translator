@@ -1,4 +1,4 @@
-const DEFAULTS = { endpoint: "", model: "", sourceLang: "英文", targetLang: "中文", mode: "dual", hoverExplain: false, voiceId: "edge-warm", speechSource: "online" };
+const DEFAULTS = { endpoint: "", model: "", sourceLang: "英文", targetLang: "中文", mode: "dual", hoverExplain: false, voiceId: "edge", speechSource: "online" };
 
 async function load() {
   const res = await new Promise((resolve) => {
@@ -9,7 +9,7 @@ async function load() {
   document.getElementById("model").textContent = s.model || "未设置";
   document.getElementById("endpoint").textContent = s.endpoint || "未设置";
   document.getElementById("mode").value = s.mode || "dual";
-  document.getElementById("voice").value = s.voiceId || "edge-warm";
+  document.getElementById("voice").value = s.voiceId === "api" || s.voiceId === "local" ? s.voiceId : "edge";
   paintHover(!!s.hoverExplain);
   return s;
 }

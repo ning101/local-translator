@@ -4,218 +4,338 @@
 <meta charset="utf-8" />
 <title>本地模型翻译 · 设置</title>
 <style>
-  body { max-width: 640px; margin: 0 auto; padding: 28px 20px 60px; font: 14px/1.7 system-ui, "Segoe UI", sans-serif; color: #1a1a1a; }
-  h1 { font-size: 17px; font-weight: 500; margin: 0 0 4px; }
-  p.hint { color: #666; font-size: 13px; margin: 0 0 22px; }
-  .field { margin-bottom: 16px; }
-  label { display: block; font-size: 13px; margin-bottom: 5px; }
-  label span { color: #888; font-weight: 400; }
-  input, textarea, select { width: 100%; padding: 8px 10px; border: 1px solid #d8d8d4; border-radius: 8px; font: inherit; box-sizing: border-box; background: #fff; }
+  :root {
+    --bg: #f5f5f2;
+    --card: #ffffff;
+    --input: #ffffff;
+    --line: #deded8;
+    --line-soft: #ecece6;
+    --text: #1a1a1a;
+    --muted: #6f6f69;
+    --accent: #1f1f1f;
+    --accent-text: #ffffff;
+    --ok: #1a6b3c;
+    --err: #b3261e;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #15151a;
+      --card: #1e1e24;
+      --input: #16161b;
+      --line: #33333b;
+      --line-soft: #2a2a31;
+      --text: #ececf1;
+      --muted: #9d9da6;
+      --accent: #ececf1;
+      --accent-text: #16161b;
+      --ok: #5fcf8f;
+      --err: #ff8a80;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 36px 20px 24px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.7 system-ui, "Segoe UI", sans-serif;
+  }
+  .wrap { max-width: 760px; margin: 0 auto; }
+  header h1 { font-size: 19px; font-weight: 600; margin: 0 0 6px; }
+  header p { margin: 0 0 22px; color: var(--muted); font-size: 13px; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 20px 22px 6px; margin-bottom: 16px;
+  }
+  .card > h2 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+  .card > p.sub { margin: 0 0 18px; color: var(--muted); font-size: 12px; }
+  .subgroup { border-top: 1px solid var(--line-soft); margin-top: 6px; padding-top: 16px; }
+  .subgroup > h3 { font-size: 13px; font-weight: 600; margin: 0 0 2px; }
+  .subgroup > p.sub { margin: 0 0 16px; color: var(--muted); font-size: 12px; }
+
+  .field { margin-bottom: 16px; min-width: 0; }
+  .field > label { display: block; font-size: 13px; margin-bottom: 5px; }
+  label span { color: var(--muted); font-weight: 400; }
+  input, textarea, select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px;
+    font: inherit; color: var(--text); background: var(--input);
+  }
+  input:focus, textarea:focus, select:focus {
+    outline: none; border-color: var(--muted);
+    box-shadow: 0 0 0 3px rgba(128, 128, 128, 0.16);
+  }
   textarea { min-height: 62px; resize: vertical; }
-  .inline { display: flex; gap: 10px; }
-  .inline > * { flex: 1; }
-  .actions { display: flex; gap: 10px; margin-top: 22px; }
-  button { padding: 9px 16px; border-radius: 8px; border: 1px solid #d8d8d4; background: #fff; font: inherit; cursor: pointer; }
-  button.primary { background: #1f1f1f; color: #fff; border-color: #1f1f1f; }
-  #status { margin-top: 14px; font-size: 13px; color: #1a6b3c; min-height: 20px; }
-  #status.err { color: #b3261e; }
-  code { background: #f4f4f2; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .note { margin-top: 6px; font-size: 12px; color: var(--muted); }
+
+  .row { display: flex; gap: 10px; align-items: flex-start; }
+  .row > * { flex: 1; min-width: 0; }
+  .row > .fit { flex: 0 0 auto; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); gap: 0 14px; }
+  .grid .field { display: flex; flex-direction: column; }
+  [hidden] { display: none !important; }
+  .grid .field > input, .grid .field > select { margin-top: auto; }
+  .grid .field > select + input { margin-top: 8px; }
+
+  button {
+    padding: 9px 16px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--card); color: var(--text); font: inherit; cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button.primary:hover { opacity: 0.9; }
+
+  .check { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 14px; }
+  .check input {
+    width: 16px; height: 16px; margin: 3px 0 0; flex: 0 0 auto;
+    accent-color: var(--accent); cursor: pointer;
+  }
+  .check label { font-size: 13px; cursor: pointer; }
+  .check .note { margin: 2px 0 0; }
+
+  .segrow { display: flex; flex-wrap: wrap; gap: 8px; }
+  .seg {
+    display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px;
+    border: 1px solid var(--line); border-radius: 8px; font-size: 13px;
+    background: var(--input); cursor: pointer;
+  }
+  .seg:hover { border-color: var(--muted); }
+  .seg input { width: auto; margin: 0; accent-color: var(--accent); }
+  .seg:has(input:checked) { border-color: var(--muted); background: var(--line-soft); font-weight: 600; }
+
+  .actionbar {
+    position: sticky; bottom: 0; z-index: 5;
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+    margin-top: 18px; padding: 14px 0 10px;
+    background: var(--bg);
+    box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, 0.45);
+  }
+  #status { flex: 1; min-width: 180px; font-size: 13px; color: var(--ok); }
+  #status.err { color: var(--err); }
+  #previewTip { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
 </style>
 </head>
 <body>
-  <h1>本地模型翻译 · 设置</h1>
-  <p class="hint">翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。发音音色可在下面修改。</p>
+<div class="wrap">
+  <header>
+    <h1>本地模型翻译 · 设置</h1>
+    <p>翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。</p>
+  </header>
 
-  <div class="field">
-    <label>接口地址 <span>OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions</span></label>
-    <input id="endpoint" placeholder="https://你的接口地址/v1" />
-  </div>
+  <section class="card">
+    <h2>模型接口</h2>
+    <p class="sub">翻译、解析、追问和翻译助手共用这一组配置。</p>
 
-  <div class="field">
-    <label>模型 <span>点右侧按钮从接口拉取</span></label>
-    <div class="inline">
-      <input id="model" placeholder="选择或手填模型 ID" />
-      <button id="fetchModels" style="flex:0 0 110px">拉取列表</button>
+    <div class="field">
+      <label for="endpoint">接口地址 <span>OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions</span></label>
+      <input id="endpoint" placeholder="https://你的接口地址/v1" />
     </div>
-    <select id="modelList" style="margin-top:8px; display:none"></select>
-  </div>
 
-  <div class="field">
-    <label>API Key <span>接口需要鉴权时填写；只填值，不要带「Bearer 」</span></label>
-    <div class="inline">
-      <input id="apiKey" type="password" placeholder="填入接口要求的 Key；不校验鉴权可留空" />
-      <button id="toggleKey" type="button" style="flex:0 0 72px">显示</button>
+    <div class="field">
+      <label for="model">模型 <span>点右侧按钮从接口拉取</span></label>
+      <div class="row">
+        <input id="model" placeholder="选择或手填模型 ID" />
+        <button id="fetchModels" class="fit">拉取列表</button>
+      </div>
+      <select id="modelList" style="margin-top:8px; display:none"></select>
     </div>
-  </div>
 
-  <div class="field">
-    <label>翻译语言 <span>默认英译中，可点「⇄」快速互换，也支持其他语言</span></label>
-    <div class="inline" style="align-items:center">
-      <select id="sourceLang">
-        <option value="自动检测">源语言：自动检测</option>
-        <option value="英文">源语言：英文</option>
-        <option value="中文">源语言：中文</option>
-        <option value="日文">源语言：日文</option>
-        <option value="韩文">源语言：韩文</option>
-        <option value="法语">源语言：法语</option>
-        <option value="德语">源语言：德语</option>
-        <option value="西班牙语">源语言：西班牙语</option>
-        <option value="俄语">源语言：俄语</option>
-        <option value="葡萄牙语">源语言：葡萄牙语</option>
-        <option value="意大利语">源语言：意大利语</option>
-        <option value="阿拉伯语">源语言：阿拉伯语</option>
+    <div class="field">
+      <label for="apiKey">API Key <span>接口需要鉴权时填写；只填值，不要带「Bearer 」</span></label>
+      <div class="row">
+        <input id="apiKey" type="password" placeholder="填入接口要求的 Key；不校验鉴权可留空" />
+        <button id="toggleKey" type="button" class="fit" style="min-width:72px">显示</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>翻译</h2>
+    <p class="sub">控制整页翻译的语言方向、分批与输出预算。</p>
+
+    <div class="field">
+      <label>翻译语言 <span>默认英译中，可点「⇄」快速互换，也支持其他语言</span></label>
+      <div class="row" style="align-items:center">
+        <select id="sourceLang" aria-label="源语言">
+          <option value="自动检测">源语言：自动检测</option>
+          <option value="英文">源语言：英文</option>
+          <option value="中文">源语言：中文</option>
+          <option value="日文">源语言：日文</option>
+          <option value="韩文">源语言：韩文</option>
+          <option value="法语">源语言：法语</option>
+          <option value="德语">源语言：德语</option>
+          <option value="西班牙语">源语言：西班牙语</option>
+          <option value="俄语">源语言：俄语</option>
+          <option value="葡萄牙语">源语言：葡萄牙语</option>
+          <option value="意大利语">源语言：意大利语</option>
+          <option value="阿拉伯语">源语言：阿拉伯语</option>
+        </select>
+        <button id="swapLang" type="button" class="fit" title="互换源语言和目标语言" style="padding:8px 12px">⇄</button>
+        <select id="targetLang" aria-label="目标语言">
+          <option value="中文">目标：中文</option>
+          <option value="繁体中文">目标：繁体中文</option>
+          <option value="英文">目标：英文</option>
+          <option value="日文">目标：日文</option>
+          <option value="韩文">目标：韩文</option>
+          <option value="法语">目标：法语</option>
+          <option value="德语">目标：德语</option>
+          <option value="西班牙语">目标：西班牙语</option>
+          <option value="俄语">目标：俄语</option>
+          <option value="葡萄牙语">目标：葡萄牙语</option>
+          <option value="意大利语">目标：意大利语</option>
+          <option value="阿拉伯语">目标：阿拉伯语</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="field">
+        <label for="chunkChars">每批字符数 <span>调小能让首批译文更早出现</span></label>
+        <input id="chunkChars" type="number" min="120" max="8000" step="100" />
+      </div>
+      <div class="field">
+        <label for="concurrency">并发策略 <span>自动识别单槽本地模型或高并发远程接口</span></label>
+        <select id="concurrency">
+          <option value="0">自动适配（推荐）</option>
+          <option value="1">1（串行 · 单槽本地模型）</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4（高并发接口）</option>
+          <option value="6">6</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="maxTokens">max_tokens <span>限制单次输出；被截断时会自动拆小重试</span></label>
+        <input id="maxTokens" type="number" min="200" max="8000" step="100" />
+      </div>
+      <div class="field">
+        <label for="temperature">temperature <span>用于解析和追问；翻译固定 0</span></label>
+        <input id="temperature" type="number" min="0" max="2" step="0.1" />
+      </div>
+      <div class="field">
+        <label for="timeoutMs">超时（毫秒）</label>
+        <input id="timeoutMs" type="number" min="10000" max="600000" step="5000" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="extraRule">额外要求（术语/译法） <span>会加入翻译、解析和助手的 prompt</span></label>
+      <textarea id="extraRule" placeholder="例如：技术术语保留英文，不要意译"></textarea>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>发音</h2>
+    <p class="sub">解析面板与悬停卡片的发音。切换发音方式或改动音色会立即试听；检测按钮只请求音频、不播放。</p>
+
+    <div class="field">
+      <label>发音方式 <span>先选来源，再选发音语言，然后挑该语言的音色</span></label>
+      <div class="segrow">
+        <label class="seg"><input type="radio" name="speechSource" value="api" />接口发音</label>
+        <label class="seg"><input type="radio" name="speechSource" value="edge" checked />Edge 发音</label>
+        <label class="seg"><input type="radio" name="speechSource" value="local" />本机系统发音</label>
+      </div>
+    </div>
+
+    <div class="field" id="voiceLangField">
+      <label for="voiceLang">发音语言 <span>只列翻译支持的语言；默认英文（分美音 / 英音）</span></label>
+      <select id="voiceLang"></select>
+    </div>
+
+    <div class="grid">
+      <div class="field" id="voiceUSField">
+        <label for="voiceUS"><span id="usLabel">美音</span> <span id="usHint">默认</span></label>
+        <select id="voiceUS"></select>
+        <input id="voiceUSCustom" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
+      </div>
+      <div class="field" id="voiceUKField">
+        <label for="voiceUK">英音 <span>留空 = 自动选英音音色（接口发音沿用美音音色）</span></label>
+        <select id="voiceUK"></select>
+        <input id="voiceUKCustom" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
+      </div>
+    </div>
+    <div class="note" style="margin:-8px 0 18px">三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里）；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。接口 / Edge 发音也可选「自定义…」手填音色名。</div>
+
+    <div class="field">
+      <div class="row" style="align-items:center">
+        <button id="previewUS" type="button" class="fit">试听美音</button>
+        <button id="previewUK" type="button" class="fit">试听英音</button>
+        <button id="checkVoices" type="button" class="fit">检测两个音</button>
+      </div>
+      <div class="note" id="voiceState"></div>
+      <div class="note" id="previewTip"></div>
+    </div>
+
+    <div class="field">
+      <label for="ttsRate">句子发音语速 <span>解析面板的播放器上点「1×」也能随手切</span></label>
+      <select id="ttsRate">
+        <option value="0.5">0.5× 慢速跟读</option>
+        <option value="0.75">0.75×</option>
+        <option value="1">1× 原速</option>
+        <option value="1.25">1.25×</option>
+        <option value="1.5">1.5×</option>
       </select>
-      <button id="swapLang" type="button" title="互换源语言和目标语言" style="flex:0 0 auto;padding:8px 12px">⇄</button>
-      <select id="targetLang">
-        <option value="中文">目标：中文</option>
-        <option value="繁体中文">目标：繁体中文</option>
-        <option value="英文">目标：英文</option>
-        <option value="日文">目标：日文</option>
-        <option value="韩文">目标：韩文</option>
-        <option value="法语">目标：法语</option>
-        <option value="德语">目标：德语</option>
-        <option value="西班牙语">目标：西班牙语</option>
-        <option value="俄语">目标：俄语</option>
-        <option value="葡萄牙语">目标：葡萄牙语</option>
-        <option value="意大利语">目标：意大利语</option>
-        <option value="阿拉伯语">目标：阿拉伯语</option>
-      </select>
+      <div class="note">只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。</div>
     </div>
-  </div>
 
-  <div class="field inline">
-    <div>
-      <label>每批字符数 <span>调小能让首批译文更早出现</span></label>
-      <input id="chunkChars" type="number" min="120" max="8000" step="100" />
-    </div>
-    <div>
-      <label>并发策略 <span>自动识别单槽本地模型或高并发远程接口</span></label>
-      <select id="concurrency">
-        <option value="0">自动适配（推荐）</option>
-        <option value="1">1（串行 · 单槽本地模型）</option>
-        <option value="2">2</option>
-        <option value="3">3</option>
-        <option value="4">4（高并发接口）</option>
-        <option value="6">6</option>
-      </select>
-    </div>
-  </div>
+    <div class="subgroup" id="apiConfig">
+      <h3>接口发音配置</h3>
+      <p class="sub">只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。</p>
 
-  <div class="field inline">
-    <div>
-      <label>max_tokens <span>限制单次输出；被截断时会自动拆小重试</span></label>
-      <input id="maxTokens" type="number" min="200" max="8000" step="100" />
-    </div>
-    <div>
-      <label>temperature <span>用于解析和追问；翻译固定 0</span></label>
-      <input id="temperature" type="number" min="0" max="2" step="0.1" />
-    </div>
-    <div>
-      <label>超时（毫秒）</label>
-      <input id="timeoutMs" type="number" min="10000" max="600000" step="5000" />
-    </div>
-  </div>
+      <div class="field">
+        <label for="ttsModel">发音模型 <span>OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts</span></label>
+        <input id="ttsModel" placeholder="填写语音模型 ID" />
+      </div>
 
-  <div class="field">
-    <label>额外要求（术语/译法） <span>会加入翻译、解析和助手的 prompt</span></label>
-    <textarea id="extraRule" placeholder="例如：技术术语保留英文，不要意译"></textarea>
-  </div>
+      <div class="grid">
+        <div class="field">
+          <label for="ttsEndpoint">发音接口地址 <span>留空沿用上面的接口地址</span></label>
+          <input id="ttsEndpoint" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
+        </div>
+        <div class="field">
+          <label for="ttsApiKey">发音 API Key <span>留空沿用上面的 Key</span></label>
+          <input id="ttsApiKey" type="password" placeholder="留空 = 同上" />
+        </div>
+      </div>
 
-  <div class="field">
-    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-      <input type="checkbox" id="selectionButton" style="width:auto;margin:0" />
-      <span style="color:#1a1a1a">选中文字时显示「析」按钮</span>
-    </label>
-    <div style="font-size:12px;color:#888;margin-top:2px">
-      关掉后仍可用右键菜单「用本地模型解析这段」
+      <div class="field">
+        <div class="row" style="align-items:center">
+          <button id="fetchVoices" type="button" class="fit">拉取音色列表</button>
+          <span id="voiceTip" style="flex:1;min-width:0;font-size:12px;color:var(--muted)"></span>
+        </div>
+      </div>
     </div>
-  </div>
+  </section>
 
-  <div class="field">
-    <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
-      <input type="checkbox" id="hoverExplain" style="width:auto;margin:0" />
-      <span style="color:#1a1a1a">页面上鼠标悬停 约 1 秒弹小卡片</span>
-    </label>
-    <div style="font-size:12px;color:#888;margin-top:2px">
-      悬停英文单词约 1 秒弹出音标、释义与记忆钩子；点击卡片右下角「完整解析」展开详情。
-    </div>
-  </div>
+  <section class="card">
+    <h2>解析与交互</h2>
+    <p class="sub">网页上的划词解析与悬停单词卡片。</p>
 
-  <div class="field">
-    <label>发音音色 <span>解析面板「英音 / 美音」按钮使用的声音</span></label>
-    <select id="voiceId">
-      <option value="edge-warm">Edge 温和 · Libby（英）/ Jenny（美）（推荐）</option>
-      <option value="edge-deep">Edge 播音 · Thomas（英）/ Andrew（美），播报腔</option>
-      <option value="api">接口发音 · /v1/audio/speech（需先填写发音模型）</option>
-      <option value="local">本机系统语音（完全离线，机器人味重一些）</option>
-    </select>
-    <div style="font-size:12px;color:#888;margin-top:2px">
-      Edge 神经音色需联网且仅在 Edge 浏览器可用；接口发音发往下面配置的语音接口，并在解析完成或悬停查询返回后预取英音与美音，不挤占翻译/解析请求，点击即可直接播放；取不到音频时都会自动降级为完全离线的本机语音。
+    <div class="check">
+      <input type="checkbox" id="selectionButton" />
+      <div>
+        <label for="selectionButton">选中文字时显示「析」按钮</label>
+        <div class="note">关掉后仍可用右键菜单「用本地模型解析这段」。</div>
+      </div>
     </div>
-    <div class="inline" style="margin-top:8px;align-items:center">
-      <button id="previewUK" style="flex:0 0 auto">试听英音</button>
-      <button id="previewUS" style="flex:0 0 auto">试听美音</button>
-      <span id="previewTip" style="flex:1;font-size:12px;color:#888"></span>
-    </div>
-  </div>
 
-  <div class="field">
-    <label>发音模型 <span>OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts；留空则不启用接口发音</span></label>
-    <input id="ttsModel" placeholder="填写语音模型 ID；填好后把上面的音色切到「接口发音」" />
-  </div>
+    <div class="check">
+      <input type="checkbox" id="hoverExplain" />
+      <div>
+        <label for="hoverExplain">页面上鼠标悬停约 1 秒弹小卡片</label>
+        <div class="note">悬停英文单词约 1 秒弹出音标、释义与记忆钩子；点击卡片右下角「完整解析」展开详情。</div>
+      </div>
+    </div>
+  </section>
 
-  <div class="field inline">
-    <div>
-      <label>发音接口地址 <span>留空沿用上面的接口地址</span></label>
-      <input id="ttsEndpoint" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
-    </div>
-    <div>
-      <label>发音 API Key <span>留空沿用上面的 Key</span></label>
-      <input id="ttsApiKey" type="password" placeholder="留空 = 同上" />
-    </div>
-  </div>
-
-  <div class="field inline">
-    <div>
-      <label>接口音色 · 默认/美音 <span>如 alloy、nova；可拉取接口列表</span></label>
-      <input id="ttsVoice" placeholder="alloy" />
-      <select id="ttsVoiceList" style="margin-top:8px; display:none"></select>
-    </div>
-    <div>
-      <label>接口音色 · 英音 <span>留空则与默认音色相同</span></label>
-      <input id="ttsVoiceUK" placeholder="留空 = 同上" />
-      <select id="ttsVoiceUKList" style="margin-top:8px; display:none"></select>
-    </div>
-  </div>
-
-  <div class="field">
-    <div class="inline" style="align-items:center">
-      <button id="fetchVoices" type="button" style="flex:0 0 auto">拉取音色列表</button>
-      <span id="voiceTip" style="flex:1;font-size:12px;color:#888"></span>
-    </div>
-  </div>
-
-  <div class="field">
-    <label>句子发音语速 <span>解析面板的播放器上点「1×」也能随手切</span></label>
-    <select id="ttsRate">
-      <option value="0.5">0.5× 慢速跟读</option>
-      <option value="0.75">0.75×</option>
-      <option value="1">1× 原速</option>
-      <option value="1.25">1.25×</option>
-      <option value="1.5">1.5×</option>
-    </select>
-    <div style="font-size:12px;color:#888;margin-top:2px">
-      只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。
-    </div>
-  </div>
-
-  <div class="actions">
+  <div class="actionbar">
     <button id="save" class="primary">保存</button>
     <button id="test">测试连接</button>
     <button id="clear">清空缓存（翻译 + 解析）</button>
+    <div id="status"></div>
   </div>
-  <div id="status"></div>
+</div>
 
-  <script src="options.js"></script>
+<script src="options.js"></script>
 </body>
 </html>

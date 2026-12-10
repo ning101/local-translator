@@ -34,12 +34,19 @@
     targetLang: "中文",
     concurrency: 0,
     hoverExplain: false,
-    voiceId: "edge-warm",
+    voiceId: "edge",
+    edgeVoice: "en-US-JennyNeural",
+    edgeVoiceUK: "",
+    edgeVoiceLangs: {},
+    localVoice: "",
+    localVoiceUK: "",
+    localVoiceLangs: {},
     ttsRate: 1,
     ttsEndpoint: "",
     ttsModel: "",
-    ttsVoice: "alloy",
-    ttsVoiceUK: ""
+    ttsVoice: "",
+    ttsVoiceUK: "",
+    ttsVoiceLangs: {}
   };
 
   let displayMode = "dual";
@@ -2021,30 +2028,25 @@
   }
 
   const VOICES = [
-
-    { id: "edge-warm", name: "Edge 温和", hint: "神经音色 · 偏柔和（Libby / Jenny）",
-      edge: { gb: "en-GB-LibbyNeural", us: "en-US-JennyNeural" } },
-    { id: "edge-deep", name: "Edge 播音", hint: "神经音色 · 播报腔（Thomas / Andrew）",
-      edge: { gb: "en-GB-ThomasNeural", us: "en-US-AndrewNeural" } },
     { id: "api", name: "接口发音", hint: "OpenAI 兼容 · /v1/audio/speech", api: true },
-    { id: "local", name: "本机语音", hint: "离线 · 系统合成" }
+    { id: "edge", name: "Edge 发音", hint: "神经音色 · 美音/英音在设置页选择" },
+    { id: "local", name: "本机系统发音", hint: "离线 · 使用系统语音" }
   ];
 
-  function isEdgeBrowser() {
-    return / Edg\//.test(navigator.userAgent || "");
-  }
-
   function voiceOf(id) {
-    return VOICES.find((v) => v.id === id) || VOICES[0];
+    return VOICES.find((v) => v.id === id) ||
+      VOICES.find((v) => v.id === "edge") || VOICES[0];
   }
 
   function curVoiceId() {
-    const id = cfg.voiceId || (cfg.speechSource === "local" ? "local" : "edge-warm");
-    return VOICES.some((v) => v.id === id) ? id : "edge-warm";
+    const id = String(cfg.voiceId || (cfg.speechSource === "local" ? "local" : "edge"));
+    if (id === "edge-warm" || id === "edge-deep") return "edge";
+    return VOICES.some((v) => v.id === id) ? id : "edge";
   }
 
   let audioEl = null;
   let speakSeq = 0;
+  let localUtter = null;
   let curPlayer = null;
 
   let playerAudio = null;
@@ -2121,37 +2123,143 @@
     return playOn(el || ensureAudio(), url, withRate);
   }
 
+  // 与设置页保持一致：本机音色过滤掉系统玩具音效；没指定音色时取该口音列表里第一个
+  const LOCAL_NOVELTY = new Set([
+    "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged",
+    "good news", "hysterical", "jester", "organ", "pipe organ", "superstar",
+    "trinoids", "whisper", "wobble", "zarvox"
+  ]);
+
+  function localBaseName(name) {
+    return String(name || "")
+      .replace(/^com\.apple\.speech\.synthesis\.voice\./i, "")
+      .replace(/\s*[（(][^）)]*[）)]\s*$/, "")
+      .trim()
+      .toLowerCase();
+  }
+
+  function localVoiceList(lang, all) {
+    const want = String(lang || "").replace("_", "-").toLowerCase();
+    const seen = new Set();
+    const out = [];
+    for (const v of all) {
+      const name = String(v.name || "").trim();
+      if (!name || LOCAL_NOVELTY.has(localBaseName(name))) continue;
+      const l = String(v.lang || "").replace("_", "-").toLowerCase();
+      if (l !== want || seen.has(name)) continue;
+      seen.add(name);
+      out.push(v);
+    }
+    out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return out;
+  }
+
+  // 与设置页一致：把语言标签归到「翻译支持的语言」key（zh-TW 单独一档）
+  function speechKeyOf(lang) {
+    const t = String(lang || "").trim().toLowerCase().replace(/_/g, "-");
+    if (!t) return "";
+    const base = t.split("-")[0];
+    if (!base) return "";
+    if (base === "en") return "en";
+    if (base === "zh" || base === "cmn" || base === "yue") {
+      return /-(tw|hk|mo)($|-)/.test(t) || /-hant/.test(t) || base === "yue" ? "zh-TW" : "zh";
+    }
+    return base;
+  }
+
+  function localVoiceListByKey(key, all) {
+    const seen = new Set();
+    const out = [];
+    for (const v of all) {
+      const name = String(v.name || "").trim();
+      if (!name || LOCAL_NOVELTY.has(localBaseName(name))) continue;
+      if (speechKeyOf(v.lang) !== key || seen.has(name)) continue;
+      seen.add(name);
+      out.push(v);
+    }
+    out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return out;
+  }
+
+  function localVoiceFor(lang, all) {
+    const key = speechKeyOf(lang);
+    if (key && key !== "en") {
+      const map = (cfg.localVoiceLangs && typeof cfg.localVoiceLangs === "object") ? cfg.localVoiceLangs : {};
+      const saved = String(map[key] || "").trim();
+      const hit = saved && !LOCAL_NOVELTY.has(localBaseName(saved))
+        ? all.find((x) => x.name === saved)
+        : null;
+      return hit || localVoiceListByKey(key, all)[0] || null;
+    }
+    const want = String(lang || "").toLowerCase() === "en-gb";
+    const saved = String((want ? cfg.localVoiceUK : cfg.localVoice) || "").trim();
+    // 旧配置里存下来的玩具音色（如 Albert）也一并忽略，改取列表第一个
+    const hit = saved && !LOCAL_NOVELTY.has(localBaseName(saved))
+      ? all.find((x) => x.name === saved)
+      : null;
+    return hit || localVoiceList(lang, all)[0] || null;
+  }
+
   function speakLocal(text, lang) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
       setStatus("这个浏览器不支持语音朗读，换 Chrome / Edge");
       return;
     }
-    try {
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(String(text).slice(0, 300));
-      u.lang = lang;
-      u.rate = ttsRate();
-      u.pitch = 1;
-      const v = pickVoice(lang);
-      if (v) u.voice = v;
+    const mySeq = speakSeq;
+    const go = () => {
+      if (mySeq !== speakSeq) return false;
+      try {
+        speechSynthesis.cancel();
+        const wantUK = String(lang || "").toLowerCase() === "en-gb";
+        const all = speechSynthesis.getVoices() || [];
+        if (!all.length) {
+          setStatus("本机语音不可用：没读到系统音色，请改用接口发音");
+          setPlayIcon(false);
+          return false;
+        }
+        // 没指定音色（或旧音色已不存在）时用该口音列表第一个，避免落到难听的系统默认音色
+        const key = speechKeyOf(lang);
+        let v;
+        if (key && key !== "en") {
+          v = localVoiceFor(lang, all);
+        } else {
+          const usVoice = localVoiceFor("en-US", all);
+          const ukVoice = localVoiceFor("en-GB", all);
+          // 英音优先用英音音色，系统确实没有 en-GB 音色时才沿用美音
+          v = wantUK ? (ukVoice || usVoice) : usVoice;
+        }
+        const u = new SpeechSynthesisUtterance(String(text).slice(0, 300));
+        u.lang = v ? (v.lang || lang) : lang;
+        u.rate = ttsRate();
+        u.pitch = 1;
+        if (v) u.voice = v;
 
-      u.onend = () => setPlayIcon(false);
-      u.onerror = () => setPlayIcon(false);
-      speechSynthesis.speak(u);
-    } catch (e) {
-      setStatus("发音失败：" + (e.message || e));
-    }
-  }
+        // 保留引用：Chrome 里 utterance 被 GC 会把正在播放的语音截断
+        localUtter = u;
+        u.onend = () => { localUtter = null; setPlayIcon(false); };
+        u.onerror = () => { localUtter = null; setPlayIcon(false); };
+        speechSynthesis.speak(u);
+        return true;
+      } catch (e) {
+        setStatus("发音失败：" + (e.message || e));
+        return false;
+      }
+    };
 
-  function pickVoice(lang) {
-    if (!window.speechSynthesis) return null;
-    const all = speechSynthesis.getVoices() || [];
-    const want = String(lang).toLowerCase();
-    const en = all.filter((v) => /^en/i.test(v.lang || ""));
-    const exact = en.filter((v) => String(v.lang).replace("_", "-").toLowerCase() === want);
-    const pool = exact.length ? exact : en;
-    if (!pool.length) return null;
-    return pool.find((v) => v.localService) || pool[0];
+    if ((speechSynthesis.getVoices() || []).length) return go();
+    // Chrome 的语音列表是异步加载的，列表为空时先等一小会儿，
+    // 否则浏览器会退回默认音色（macOS 上常常是 Albert 这类玩具音色）
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try { speechSynthesis.removeEventListener("voiceschanged", run); } catch (e) {  }
+      go();
+    };
+    const timer = setTimeout(run, 800);
+    try { speechSynthesis.addEventListener("voiceschanged", run); } catch (e) {  }
+    try { speechSynthesis.getVoices(); } catch (e) {  }
   }
 
   const ttsCache = new Map();
@@ -2190,13 +2298,20 @@
   }
 
   function apiReady() {
-    return !!String(cfg.ttsModel || "").trim();
+    return !!String(cfg.ttsModel || "").trim() && !!String(cfg.ttsVoice || "").trim();
   }
 
   function apiVoiceFor(lang) {
+    const tag = String(lang || "").trim();
+    const key = speechKeyOf(tag);
+    if (key && key !== "en") {
+      const map = (cfg.ttsVoiceLangs && typeof cfg.ttsVoiceLangs === "object") ? cfg.ttsVoiceLangs : {};
+      const picked = String(map[key] || map[tag] || "").trim();
+      if (picked) return picked;
+    }
+    const us = String(cfg.ttsVoice || "").trim();
     const uk = String(cfg.ttsVoiceUK || "").trim();
-    const def = String(cfg.ttsVoice || "").trim() || "alloy";
-    return lang === "en-GB" && uk ? uk : def;
+    return tag.toLowerCase() === "en-gb" ? (uk || us) : us;
   }
 
   const audioPending = new Map();
@@ -2370,8 +2485,7 @@
         else { try { ss.pause(); } catch (e) {  } setPlayIcon(false); }
         return;
       }
-      speakLocal(sample, lastAccent);
-      setPlayIcon(true);
+      if (speakLocal(sample, lastAccent) !== false) setPlayIcon(true);
       return;
     }
 
@@ -2456,11 +2570,25 @@
     }
   }
 
+  function edgeVoiceFor(lang) {
+    const us = String(cfg.edgeVoice || "").trim() || "en-US-JennyNeural";
+    const uk = String(cfg.edgeVoiceUK || "").trim();
+    // 英音留空时用英音音色，而不是拿美音的音色去读英音，否则两种口音听起来一样
+    if (lang === "en-GB") return uk || "en-GB-SoniaNeural";
+    const key = speechKeyOf(lang);
+    if (key && key !== "en") {
+      const map = (cfg.edgeVoiceLangs && typeof cfg.edgeVoiceLangs === "object") ? cfg.edgeVoiceLangs : {};
+      const picked = String(map[key] || "").trim();
+      if (picked) return picked;
+    }
+    return us;
+  }
+
   function ttsAttempts(text, lang, voiceId) {
     const v = voiceOf(voiceId);
     if (v.api) return apiReady() ? [{ api: true, name: v.name }] : [];
-    if (!v.edge || !isEdgeBrowser()) return [];
-    return [{ edge: lang === "en-GB" ? v.edge.gb : v.edge.us, name: v.name }];
+    if (v.id !== "edge") return [];
+    return [{ edge: edgeVoiceFor(lang), name: v.name }];
   }
 
   let lastAccent = "en-US";
@@ -2468,7 +2596,7 @@
   async function speak(text, lang, btn, el) {
     const t = String(text || "").trim().slice(0, 300);
     if (!t) return;
-    lastAccent = lang === "en-GB" ? "en-GB" : "en-US";
+    lastAccent = lang === "en-GB" ? "en-GB" : (lang || "en-US");
     const seq = ++speakSeq;
     if (btn) btn.classList.add("is-busy");
 
@@ -2485,6 +2613,7 @@
       const want = v.name;
       if (useId !== "local") {
         const attempts = ttsAttempts(t, lang, useId);
+        let failMsg = "";
 
         for (const c of attempts) {
           if (seq !== speakSeq) return;
@@ -2494,6 +2623,7 @@
             if (seq !== speakSeq) { try { (el || audioEl).pause(); } catch (e) {  } return; }
             return;
           } catch (e) {
+            if (e && e.message && e.message !== "blocked") failMsg = String(e.message);
 
             if (el === playerAudio && e && e.message === "blocked") {
               setStatus("浏览器拦下了自动播放，再点一次 ▶ 就开始");
@@ -2504,13 +2634,11 @@
         }
         if (seq !== speakSeq) return;
         if (v.api) {
-          setStatus(apiReady()
+          setStatus(failMsg || (apiReady()
             ? "「" + want + "」没取到音频，已改用本机语音"
-            : "「" + want + "」还没配置发音模型，已改用本机语音");
+            : "「" + want + "」还没配置好发音模型或音色，已改用本机语音"));
         } else {
-          setStatus(isEdgeBrowser()
-            ? "「" + want + "」没取到音频，已改用本机语音"
-            : "「" + want + "」只在 Microsoft Edge 里可用，已改用本机语音");
+          setStatus("「" + want + "」没取到音频，已改用本机语音");
         }
       }
       if (seq === speakSeq) speakLocal(t, lang);
@@ -2583,8 +2711,12 @@
       const hint = document.createElement("span");
       hint.className = "lt-vi-hint";
       let extra = "";
-      if (v.edge && !isEdgeBrowser()) extra = " · 当前不是 Edge，会自动改用本机语音";
-      if (v.api) extra = apiReady() ? " · " + cfg.ttsModel : " · 未配置模型，去设置页填写";
+      if (v.api) {
+        extra = apiReady() ? " · " + cfg.ttsModel
+          : (!String(cfg.ttsModel || "").trim()
+            ? " · 未配置模型，去设置页填写"
+            : " · 未选音色，去设置页拉取音色列表");
+      }
       hint.textContent = v.hint + extra;
       item.appendChild(name);
       item.appendChild(hint);
