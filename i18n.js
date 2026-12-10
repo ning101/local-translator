@@ -302,14 +302,12 @@ var LT_EN = {
   "正在读取音色列表…": "Loading voices…",
   "拉取失败：{err}": "Fetch failed: {err}",
   "接口没有返回音色列表，可手动填写音色名": "The API returned no voices; you can type a voice name manually",
-  "已拉取 {n} 个音色：英文按美音/英音拆分，其他语言已加入上方「发音语言」下拉":
-    "Fetched {n} voices: English is split into US/UK, other languages were added to the “Speech language” dropdown",
+  "已拉取 {n} 个音色：英文按美音/英音拆分，其他语言已加入上方「发音语言」下拉，记得点保存":
+    "Fetched {n} voices: English is split into US/UK, other languages were added to the “Speech language” dropdown; remember to save",
   "正在读取模型列表…": "Loading models…",
   "读取失败：{err}": "Load failed: {err}",
   "接口通了，但模型列表是空的 —— 请确认模型服务已加载，且 /v1/models 返回模型列表":
     "The endpoint responds but returned no models — make sure a model is loaded and /v1/models returns a list",
-  "找到 {n} 个对话模型（已过滤 {m} 个向量/重排模型），已选中 {name}，记得点保存":
-    "Found {n} chat models ({m} embedding/rerank models filtered out); selected {name} — remember to save",
   "缓存已清空": "Cache cleared",
   "试听中…": "Previewing…",
   "播放失败：{err}": "Playback failed: {err}",
@@ -323,11 +321,8 @@ var LT_EN = {
 
   // ---- 页内 UI：进度与状态 ----
   "已停止（成功 {ok} 段）": "Stopped ({ok} blocks translated)",
-  "翻译中断：{err}（已译 {ok} 段）": "Translation interrupted: {err} ({ok} blocks done)",
   "翻译没成功（{failed} 段都没有结果），可再点一次重试": "Translation failed for all {failed} blocks; click again to retry",
   "没有需要翻译的内容": "Nothing to translate",
-  "全部译完：{ok} 段（{failed} 段失败），还有更多内容，再点一次继续":
-    "Done: {ok} blocks ({failed} failed). More content remains — click again to continue",
   "正在翻译 {done}/{total} 段，点状态条可停止": "Translating {done}/{total} blocks; click the status bar to stop",
   "正在翻译，稍等一下…": "Translating, one moment…",
   "这页已经全部译完了（{already} 段），没有新的段落": "This page is fully translated ({already} blocks); nothing new",
@@ -347,13 +342,12 @@ var LT_EN = {
   "音色已切到「{name}」，试听中…": "Voice switched to “{name}”, previewing…",
   "这个浏览器不支持语音朗读，换 Chrome / Edge": "This browser has no speech synthesis; use Chrome or Edge",
   "本机语音不可用：没读到系统音色，请改用接口发音": "System speech unavailable: no system voices; use API or Edge voices",
-  "本机没有「{lange}」音色，建议改用 Edge 或接口发音": "No system voice for {lange}; try Edge or API voices",
+  "本机没有「{lang}」音色，建议改用 Edge 或接口发音": "No system voice for {lang}; try Edge or API voices",
   "本机没有英文音色，建议改用 Edge 或接口发音": "No English system voice; try Edge or API voices",
   "发音失败：{err}": "Speech failed: {err}",
 
   // ---- 页内 UI：悬停卡 ----
   "发音按钮": "Speak",
-  "解析（点击）": "Explain (click)",
   "用本地模型解析（点击）": "Explain with the local model (click)",
   "查询中…": "Looking up…",
   "完整解析": "Full explanation",
@@ -398,7 +392,6 @@ var LT_EN = {
   "失败": "Failed",
   "模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。":
     "The model returned nothing. Retry; if it keeps happening, raise the output limit in settings.",
-  "缓存 · {secs}s": "cached · {secs}s",
   "原文超过 2000 字，只解析了前 2000 字。": "The text exceeded 2000 characters; only the first 2000 were explained.",
   "输出达到长度上限，解析可能不完整；可调大 max_tokens 或缩短选段后重试。":
     "The output hit the length limit and may be incomplete; raise max_tokens or shorten the selection.",

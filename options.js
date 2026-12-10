@@ -320,6 +320,8 @@ function storedLangMap(obj) {
   return out;
 }
 
+let loadedSnapshot = "";
+
 async function load() {
   const res = await new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: "getSettings" }, (r) => resolve(r || {}));
@@ -374,6 +376,7 @@ async function load() {
   };
   showSource(src, false, preferredSpeechKey(s));
   updateBrowserLangHint(s.uiLang);
+  loadedSnapshot = JSON.stringify(collect());
 }
 
 // 切换界面语言：立刻刷新页面文案与语言下拉，并把选择直接写回设置
@@ -409,6 +412,12 @@ function updateBrowserLangHint(raw) {
     : "";
 }
 
+function clampNum(v, min, max, fallback) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
 function collect() {
   const out = {};
   for (const k of FIELDS) {
@@ -421,6 +430,12 @@ function collect() {
     }
     out[k] = v;
   }
+  // 表单的 min/max 只在 submit 时生效，而「保存」是普通按钮，这里显式 clamp
+  out.chunkChars = clampNum(out.chunkChars, 120, 8000, DEFAULTS.chunkChars);
+  out.maxTokens = clampNum(out.maxTokens, 200, 8000, DEFAULTS.maxTokens);
+  out.temperature = clampNum(out.temperature, 0, 2, DEFAULTS.temperature);
+  out.timeoutMs = clampNum(out.timeoutMs, 10000, 600000, DEFAULTS.timeoutMs);
+  out.ttsRate = clampNum(out.ttsRate, 0.5, 1.5, DEFAULTS.ttsRate);
   const rawConc = Math.round(Number(out.concurrency));
   out.concurrency = (rawConc >= 0 && rawConc <= 6) ? rawConc : 0;
 
@@ -953,7 +968,7 @@ async function fetchVoices() {
   }
   if (currentSource() === "api") showSource("api", false);
   updateVoiceState();
-  voiceTip(ltT("已拉取 {n} 个音色：英文按美音/英音拆分，其他语言已加入上方「发音语言」下拉", {
+  voiceTip(ltT("已拉取 {n} 个音色：英文按美音/英音拆分，其他语言已加入上方「发音语言」下拉，记得点保存", {
     n: apiEntries().length
   }));
 }
@@ -1003,7 +1018,7 @@ async function test() {
     : "The meeting has been postponed until further notice.";
   const res = await new Promise((resolve) => {
     chrome.runtime.sendMessage(
-      { type: "translate", texts: [sample], sourceLang: s.sourceLang, lang: s.targetLang },
+      { type: "translate", texts: [sample], sourceLang: s.sourceLang, lang: s.targetLang, settings: s },
       (r) => resolve(chrome.runtime.lastError ? { error: chrome.runtime.lastError.message } : (r || {}))
     );
   });
@@ -1277,7 +1292,10 @@ $("test").addEventListener("click", test);
 $("fetchModels").addEventListener("click", fetchModels);
 $("fetchVoices").addEventListener("click", fetchVoices);
 $("clear").addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "clearCache" }, () => status(ltT("缓存已清空")));
+  chrome.runtime.sendMessage({ type: "clearCache" }, () => {
+    if (chrome.runtime.lastError) status(ltT("失败：{err}", { err: chrome.runtime.lastError.message }), true);
+    else status(ltT("缓存已清空"));
+  });
 });
 $("modelList").addEventListener("change", (e) => { $("model").value = e.target.value; });
 $("toggleKey").addEventListener("click", () => {
@@ -1364,5 +1382,14 @@ if (window.speechSynthesis) {
     if (currentSource() === "local") refreshVoices();
   });
 }
+
+// 其他页面改动设置时同步到本页；用户正在编辑（与加载快照不一致）时跳过，避免覆盖未保存的改动
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area !== "local" || !changes.settings) return;
+  try {
+    if (JSON.stringify(collect()) !== loadedSnapshot) return;
+  } catch (e) { return; }
+  load();
+});
 
 load();

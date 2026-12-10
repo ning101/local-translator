@@ -410,7 +410,10 @@
     const onRetry = typeof ex.onRetry === "function" ? ex.onRetry : null;
     const onLoop = typeof ex.onLoop === "function" ? ex.onLoop : null;
     const wireExtra = Object.assign({}, ex);
-    delete wireExtra.onRetry;
+    // 回调函数不能随消息体序列化（部分环境会抛 DataCloneError 导致静默回退），统一剔除
+    for (const k of Object.keys(wireExtra)) {
+      if (typeof wireExtra[k] === "function") delete wireExtra[k];
+    }
     const srcLang = ex.sourceLang || cfg.sourceLang;
     wireExtra.sourceLang = srcLang;
 
@@ -1399,6 +1402,7 @@
   function destroyPanel() {
     // 关闭面板即作废所有在途解析/追问，避免旧响应写进随后打开的新面板
     explainSeq++;
+    explaining = false;
     if (panel) { panel.remove(); panel = null; }
     stopAudio();
     closeVoiceMenu();
@@ -2606,7 +2610,7 @@
           v = localVoiceFor(lang, all);
           if (!v) {
             const nm = (LANG_BY_KEY.get(key) || {}).name || key;
-            setStatus(ltT("本机没有「{lange}」音色，建议改用 Edge 或接口发音", { lange: ltLangLabel(nm) }));
+            setStatus(ltT("本机没有「{lang}」音色，建议改用 Edge 或接口发音", { lang: ltLangLabel(nm) }));
             setPlayIcon(false);
             return false;
           }
@@ -2675,7 +2679,15 @@
       const oldest = ttsCache.keys().next().value;
       const dead = ttsCache.get(oldest);
       ttsCache.delete(oldest);
-      setTimeout(() => { try { URL.revokeObjectURL(dead); } catch (e) {  } }, 8000);
+      // 正在播放的音频不能立刻释放，否则会中断当前朗读；等它播完再回收
+      const playing = [audioEl, playerAudio, miniAudio].find((a) => a && a.src === dead);
+      if (playing) {
+        const free = () => { try { URL.revokeObjectURL(dead); } catch (e) {  } };
+        playing.addEventListener("ended", free, { once: true });
+        setTimeout(free, 60000);
+      } else {
+        setTimeout(() => { try { URL.revokeObjectURL(dead); } catch (e) {  } }, 8000);
+      }
     }
   }
 
@@ -3112,6 +3124,7 @@
 
   function stopAudio() {
     speakSeq++;
+    if (speakBusyBtn) { try { speakBusyBtn.classList.remove("is-busy"); } catch (e) {  } speakBusyBtn = null; }
     curPlayer = null;
     playerText = "";
     pendingSeek = null;
@@ -3170,6 +3183,7 @@
   }
 
   let lastLang = "en-US";
+  let speakBusyBtn = null;
 
   async function speak(text, lang, btn, el) {
     const full = String(text || "").trim();
@@ -3180,7 +3194,9 @@
     }
     lastLang = lang || lastLang || "en-US";
     const seq = ++speakSeq;
+    if (speakBusyBtn && speakBusyBtn !== btn) speakBusyBtn.classList.remove("is-busy");
     if (btn) btn.classList.add("is-busy");
+    speakBusyBtn = btn || null;
 
     if (el && el === playerAudio) {
       if (audioEl && !audioEl.paused) { try { audioEl.pause(); } catch (e) {  } }
@@ -3225,7 +3241,10 @@
       }
       if (seq === speakSeq) speakLocal(t, lang);
     } finally {
-      if (btn && seq === speakSeq) btn.classList.remove("is-busy");
+      if (btn && seq === speakSeq) {
+        btn.classList.remove("is-busy");
+        if (speakBusyBtn === btn) speakBusyBtn = null;
+      }
     }
   }
 
@@ -3521,10 +3540,12 @@
         if (streamMd) streamMd.innerHTML = "";
         sub.textContent = ltT("检测到重复，重新生成中");
       }
+    }).finally(() => {
+      // 无论成功、失败还是被新解析取代都复位；被取代时由新解析持有该标志
+      if (seq === explainSeq) explaining = false;
     });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     if (seq !== explainSeq) return;
-    explaining = false;
     if (!panel) return;
 
     if (res.error) {
@@ -3677,6 +3698,7 @@
   const HOVER_MS = 1100;
   let hoverTimer = null;
   let hoverDotTimer = null;
+  let rearmTimer = null;
   let hoverDot = null;
   let hoverWord = "";
   let hoverInPanel = false;
@@ -3720,6 +3742,16 @@
     return false;
   }
 
+  const segmenters = new Map();
+  function segmenterFor(tag) {
+    let seg = segmenters.get(tag);
+    if (!seg) {
+      seg = new Intl.Segmenter(tag, { granularity: "word" });
+      segmenters.set(tag, seg);
+    }
+    return seg;
+  }
+
   function wordAtPoint(x, y) {
     let node = null;
     let offset = 0;
@@ -3741,7 +3773,7 @@
     // 拉丁、西里尔等按空格分词；中日韩/泰文用 Intl.Segmenter 取词
     try {
       if (window.Intl && Intl.Segmenter) {
-        const seg = new Intl.Segmenter(tag, { granularity: "word" });
+        const seg = segmenterFor(tag);
         let at = 0;
         for (const item of seg.segment(text)) {
           const end = at + item.segment.length;
@@ -3804,7 +3836,9 @@
   function cancelHover() {
     clearTimeout(hoverTimer);
     clearTimeout(hoverDotTimer);
+    clearTimeout(rearmTimer);
     hoverTimer = null;
+    rearmTimer = null;
     hoverWord = "";
     hideDot();
   }
@@ -4162,7 +4196,6 @@
     }
   }
 
-  let rearmTimer = null;
   function rearmHover(delay) {
     if (!hoverSeen) return;
     clearTimeout(rearmTimer);
