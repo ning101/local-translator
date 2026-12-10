@@ -1,0 +1,595 @@
+// 轻量 i18n：默认跟随浏览器语言（中/英），可在设置页固定。
+// 约定：t() 的 key 就是中文原文，英文表按中文原文索引；缺英文时回退中文，
+// 因此新增文案只在中文写一次也不会崩。占位符统一用 {name}。
+// 该文件同时被 service worker（importScripts）、content script（manifest 注入）
+// 和设置页 / 弹窗（<script>）加载，必须保持经典脚本、无 ES module 语法。
+
+var LT_UI_LANGS = ["auto", "zh", "en"];
+
+// 语言目录里的中文规范名 → 英文显示名（存储值仍是中文，只影响显示与 prompt）
+var LT_LABELS_EN = {
+  "中文": "Chinese",
+  "繁体中文": "Traditional Chinese",
+  "英文": "English",
+  "日文": "Japanese",
+  "韩文": "Korean",
+  "法语": "French",
+  "德语": "German",
+  "西班牙语": "Spanish",
+  "葡萄牙语": "Portuguese",
+  "意大利语": "Italian",
+  "俄语": "Russian",
+  "阿拉伯语": "Arabic",
+  "印地语": "Hindi",
+  "泰语": "Thai",
+  "越南语": "Vietnamese",
+  "印尼语": "Indonesian",
+  "马来语": "Malay",
+  "荷兰语": "Dutch",
+  "波兰语": "Polish",
+  "土耳其语": "Turkish",
+  "乌克兰语": "Ukrainian",
+  "捷克语": "Czech",
+  "瑞典语": "Swedish",
+  "丹麦语": "Danish",
+  "挪威语": "Norwegian",
+  "芬兰语": "Finnish",
+  "希腊语": "Greek",
+  "希伯来语": "Hebrew",
+  "波斯语": "Persian",
+  "罗马尼亚语": "Romanian",
+  "匈牙利语": "Hungarian",
+  "加泰罗尼亚语": "Catalan",
+  "泰米尔语": "Tamil",
+  "孟加拉语": "Bengali",
+  "乌尔都语": "Urdu",
+  "菲律宾语": "Filipino",
+  "自动检测": "auto-detect"
+};
+
+// 语言短名（悬停卡 / 发音按钮只有一两个字符宽）
+var LT_SHORT_EN = {
+  "中文": "ZH",
+  "繁体中文": "ZH-T",
+  "英文": "EN",
+  "日文": "JA",
+  "韩文": "KO",
+  "法语": "FR",
+  "德语": "DE",
+  "西班牙语": "ES",
+  "葡萄牙语": "PT",
+  "意大利语": "IT",
+  "俄语": "RU",
+  "阿拉伯语": "AR",
+  "印地语": "HI",
+  "泰语": "TH",
+  "越南语": "VI",
+  "印尼语": "ID",
+  "马来语": "MS",
+  "荷兰语": "NL",
+  "波兰语": "PL",
+  "土耳其语": "TR",
+  "乌克兰语": "UK",
+  "捷克语": "CS",
+  "瑞典语": "SV",
+  "丹麦语": "DA",
+  "挪威语": "NB",
+  "芬兰语": "FI",
+  "希腊语": "EL",
+  "希伯来语": "HE",
+  "波斯语": "FA",
+  "罗马尼亚语": "RO",
+  "匈牙利语": "HU",
+  "加泰罗尼亚语": "CA",
+  "泰米尔语": "TA",
+  "孟加拉语": "BN",
+  "乌尔都语": "UR",
+  "菲律宾语": "FIL"
+};
+
+var LT_EN = {
+  // ---- 右键菜单 / 快捷键 ----
+  "翻译当前页面": "Translate this page",
+  "恢复原文": "Restore original",
+  "用本地模型解析这段": "Explain this with the local model",
+  "翻译选中内容": "Translate selection",
+
+  // ---- 弹窗 ----
+  "本地模型翻译": "Local Model Translator",
+  "翻译本页": "Translate page",
+  "翻译助手": "Translator assistant",
+  "整页一次性译完，进度条点一下可中途停止": "Translate the whole page at once; click the progress bar to stop",
+  "在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问": "Open the assistant on this page to ask about translation, grammar or wording",
+  "撤销本页译文，恢复原文": "Remove this page's translations and restore the original text",
+  "快捷键 {key} 切换翻译；译文中途点左下角状态条可停止。": "Shortcut {key} toggles translation; click the status bar at the bottom left to stop.",
+  "页面悬停约 1 秒弹卡片：{state}": "Hover card after ~1s: {state}",
+  "开": "on",
+  "关": "off",
+  "显示方式": "Display",
+  "双语对照": "Bilingual",
+  "只显示译文": "Translation only",
+  "发音音色": "Voice",
+  "接口发音（/v1/audio/speech）": "API voice (/v1/audio/speech)",
+  "Edge 发音（神经音色 · 需联网）": "Edge voice (neural · online)",
+  "本机系统发音（离线）": "System voice (offline)",
+  "语言：": "Language: ",
+  "模型：": "Model: ",
+  "接口：": "Endpoint: ",
+  "未设置": "Not set",
+  "打开设置": "Open settings",
+  "当前页面不支持注入（如浏览器内置页面），请切换到普通网页": "This page can't be scripted (browser-internal page). Switch to a normal web page.",
+
+  // ---- 设置页：标题与模型接口 ----
+  "本地模型翻译 · 设置": "Local Model Translator · Settings",
+  "翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。":
+    "Translation and explanation requests go only to the model endpoint you configure — never to a third party. Endpoint, model and API key have no built-in defaults; fill them in and press “Test connection” to verify.",
+  "模型接口": "Model endpoint",
+  "翻译、解析、追问和翻译助手共用这一组配置。": "Translation, explanation, follow-up questions and the assistant share these settings.",
+  "接口地址": "Endpoint",
+  "OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions":
+    "OpenAI-compatible; /v1, /api/v3, /v1beta/openai or a full /chat/completions URL",
+  "https://你的接口地址/v1": "https://your-endpoint/v1",
+  "模型": "Model",
+  "点右侧按钮从接口拉取": "Fetch the list from the endpoint",
+  "选择或手填模型 ID": "Pick or type a model ID",
+  "拉取列表": "Fetch list",
+  "API Key": "API key",
+  "接口需要鉴权时填写；只填值，不要带「Bearer 」": "Only if the endpoint requires auth; value only, no “Bearer ”",
+  "填入接口要求的 Key；不校验鉴权可留空": "Key required by your endpoint; leave empty if it does not check auth",
+  "显示": "Show",
+  "隐藏": "Hide",
+
+  // ---- 设置页：翻译 ----
+  "翻译": "Translation",
+  "控制整页翻译的语言方向、分批与输出预算。": "Language direction, batching and output budget for full-page translation.",
+  "翻译语言": "Language pair",
+  "默认英译中，可点「⇄」快速互换，源语言支持自动检测": "Defaults to English → Chinese; “⇄” swaps them; the source language can be auto-detected",
+  "源语言": "Source language",
+  "互换源语言和目标语言": "Swap source and target language",
+  "目标语言": "Target language",
+  "源语言：{name}": "Source: {name}",
+  "目标：{name}": "Target: {name}",
+  "每批字符数": "Characters per batch",
+  "调小能让首批译文更早出现": "Smaller values show the first results sooner",
+  "并发策略": "Concurrency",
+  "自动识别单槽本地模型或高并发远程接口": "Auto-detects single-slot local models vs. high-concurrency remote APIs",
+  "自动适配（推荐）": "Auto (recommended)",
+  "1（串行 · 单槽本地模型）": "1 (serial · single-slot local model)",
+  "4（高并发接口）": "4 (high-concurrency API)",
+  "限制单次输出；被截断时会自动拆小重试": "Caps a single reply; truncated replies are split and retried automatically",
+  "用于解析和追问；翻译固定 0": "Used for explanation and follow-ups; translation is always 0",
+  "超时（毫秒）": "Timeout (ms)",
+  "额外要求（术语/译法）": "Extra instructions (terms / wording)",
+  "会加入翻译、解析和助手的 prompt": "Appended to the translation, explanation and assistant prompts",
+  "例如：技术术语保留英文，不要意译": "e.g. keep technical terms in English, do not paraphrase",
+
+  // ---- 设置页：发音 ----
+  "发音": "Speech",
+  "解析面板与悬停卡片的发音。切换发音方式或改动音色会立即试听；检测按钮只请求音频、不播放。":
+    "Speech for the explanation panel and hover cards. Changing the source or voice previews immediately; “Check” only fetches audio without playing.",
+  "发音方式": "Speech source",
+  "先选来源，再选发音语言，然后挑该语言的音色": "Pick a source, then a speech language, then a voice for that language",
+  "接口发音": "API voice",
+  "Edge 发音": "Edge voice",
+  "本机系统发音": "System voice",
+  "发音语言": "Speech language",
+  "默认跟随源语言；英文分美音 / 英音，其他语言各一个音色": "Follows the source language by default; English has US/UK voices, others use one voice",
+  "英文（美音 / 英音）": "English (US / UK)",
+  "美音": "US",
+  "英音": "UK",
+  "默认": "default",
+  "输入音色名": "Enter a voice name",
+  "留空 = 自动选英音音色（接口发音沿用美音音色）": "Empty = auto-pick a UK voice (API voice reuses the US voice)",
+  "三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里）；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。接口 / Edge 发音也可选「自定义…」手填音色名。":
+    "All three sources remember voices per speech language: English keeps separate US/UK voices, other languages one each. API languages and voices come from the server (language-agnostic voices such as alloy or Kore appear under every language); Edge lists its built-in online voices for that language; system speech filters installed voices by language and drops novelty voices (falls back to the first voice, not the system default). API and Edge also accept “Custom…” with a manual voice name.",
+  "试听美音": "Preview US",
+  "试听英音": "Preview UK",
+  "检测两个音": "Check both",
+  "检测音色": "Check voice",
+  "试听{name}": "Preview {name}",
+  "句子发音语速": "Sentence speed",
+  "解析面板的播放器上点「1×」也能随手切": "Tap the “1×” control in the panel player to change it on the fly",
+  "0.5× 慢速跟读": "0.5× slow shadowing",
+  "1× 原速": "1× normal",
+  "只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。":
+    "Affects sentences only; single words keep their recorded speed and sound more natural.",
+  "接口发音配置": "API voice settings",
+  "只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。":
+    "Only used with the API voice source. Voices come entirely from the server: after “Fetch voice list” the language dropdown lists every language the API returned, and the voice dropdown only shows voices for that language. English is split into US/UK, other languages use one voice.",
+  "发音模型": "Speech model",
+  "OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts": "OpenAI-compatible /v1/audio/speech, e.g. tts-1 or gpt-4o-mini-tts",
+  "填写语音模型 ID": "Speech model ID",
+  "发音接口地址": "Speech endpoint",
+  "留空沿用上面的接口地址": "Empty reuses the endpoint above",
+  "https://你的接口地址/v1 或完整 /audio/speech": "https://your-endpoint/v1 or a full /audio/speech URL",
+  "发音 API Key": "Speech API key",
+  "留空沿用上面的 Key": "Empty reuses the key above",
+  "留空 = 同上": "Empty = same as above",
+  "拉取音色列表": "Fetch voice list",
+
+  // ---- 设置页：解析与交互 ----
+  "解析与交互": "Explanation & interaction",
+  "网页上的划词解析与悬停单词卡片。": "Selection explanation and hover word cards on web pages.",
+  "选中文字时显示「析」按钮": "Show the “析” button when text is selected",
+  "关掉后仍可用右键菜单「用本地模型解析这段」。": "The right-click menu “Explain this with the local model” still works.",
+  "页面上鼠标悬停约 1 秒弹小卡片": "Show a word card after hovering for ~1 s",
+  "悬停单词约 1 秒弹出音标、释义与记忆钩子；点击卡片右下角「完整解析」展开详情。英文按单词切分，中日韩等语言按分词取词。":
+    "Hover a word for about a second to see its IPA, meaning and a memory hook; click “Full explanation” in the card to expand. English is split by word, CJK languages by dictionary segmentation.",
+  "词卡自动发音": "Speak automatically when the word card appears",
+  "悬停卡片出现后自动朗读该词，不用再点发音按钮。":
+    "Reads the word aloud as soon as the hover card opens, no clicking needed.",
+
+  // ---- 设置页：界面 ----
+  "界面与提示词": "Interface & prompts",
+  "菜单、设置页、页内面板以及发给模型的提示词语言。默认跟随浏览器，可在这里固定。":
+    "Language of menus, this page, the in-page panels and the prompts sent to the model. Follows the browser unless pinned here.",
+  "界面语言": "Interface language",
+  "跟随浏览器（{lang}）": "Follow browser ({lang})",
+  "中文": "Chinese",
+  "English": "English",
+  "选择后立即生效并自动保存：本页、右键菜单与网页里的解析面板、悬停卡片、翻译助手都会一起换成新语言。":
+    "Takes effect and saves at once: this page, the context menu and the in-page panel, hover card and assistant all switch to the new language.",
+  "界面语言已更新并保存": "Interface language updated and saved",
+
+  // ---- 设置页：底部动作与状态 ----
+  "保存": "Save",
+  "测试连接": "Test connection",
+  "清空缓存（翻译 + 解析）": "Clear cache (translation + explanation)",
+  "已保存": "Saved",
+  "先填写接口地址": "Enter the endpoint first",
+  "先选一个模型": "Pick a model first",
+  "请求中…": "Requesting…",
+  "失败：{err}": "Failed: {err}",
+  "成功（{secs} 秒）：{out}": "OK ({secs}s): {out}",
+  "模型返回为空 —— 请稍后重试，或在设置中调大输出长度上限":
+    "The model returned nothing — retry later or raise the output limit",
+  "正在读取音色列表…": "Loading voices…",
+  "拉取失败：{err}": "Fetch failed: {err}",
+  "接口没有返回音色列表，可手动填写音色名": "The API returned no voices; you can type a voice name manually",
+  "已拉取 {n} 个音色：英文按美音/英音拆分，其他语言已加入上方「发音语言」下拉":
+    "Fetched {n} voices: English is split into US/UK, other languages were added to the “Speech language” dropdown",
+  "正在读取模型列表…": "Loading models…",
+  "读取失败：{err}": "Load failed: {err}",
+  "接口通了，但模型列表是空的 —— 请确认模型服务已加载，且 /v1/models 返回模型列表":
+    "The endpoint responds but returned no models — make sure a model is loaded and /v1/models returns a list",
+  "找到 {n} 个对话模型（已过滤 {m} 个向量/重排模型），已选中 {name}，记得点保存":
+    "Found {n} chat models ({m} embedding/rerank models filtered out); selected {name} — remember to save",
+  "缓存已清空": "Cache cleared",
+  "试听中…": "Previewing…",
+  "播放失败：{err}": "Playback failed: {err}",
+  "这个浏览器不支持本机语音": "This browser has no system speech support",
+  "检测中…（不会播放）": "Checking… (no playback)",
+  "可用": "available",
+  "不可用": "unavailable",
+  "接口发音需要先在「接口发音配置」里填写发音模型": "Set a speech model under “API voice settings” first",
+  "Chrome 里设置页连不上 Edge 发音：微软按 UA 拒绝扩展页发起的连接。请到任意网页里划词或悬停试听（Edge 浏览器可直接在本页试听）。":
+    "Edge voices can't be reached from the settings page in Chrome (Microsoft rejects connections from extension pages by UA). Select or hover text on a web page to preview instead (Edge browser can preview here).",
+
+  // ---- 页内 UI：进度与状态 ----
+  "已停止（成功 {ok} 段）": "Stopped ({ok} blocks translated)",
+  "翻译中断：{err}（已译 {ok} 段）": "Translation interrupted: {err} ({ok} blocks done)",
+  "翻译没成功（{failed} 段都没有结果），可再点一次重试": "Translation failed for all {failed} blocks; click again to retry",
+  "没有需要翻译的内容": "Nothing to translate",
+  "全部译完：{ok} 段（{failed} 段失败），还有更多内容，再点一次继续":
+    "Done: {ok} blocks ({failed} failed). More content remains — click again to continue",
+  "正在翻译 {done}/{total} 段，点状态条可停止": "Translating {done}/{total} blocks; click the status bar to stop",
+  "正在翻译，稍等一下…": "Translating, one moment…",
+  "这页已经全部译完了（{already} 段），没有新的段落": "This page is fully translated ({already} blocks); nothing new",
+  "没找到符合源语言（{lang}）的可翻译段落，可检查设置中的源语言或改用划词解析":
+    "No translatable blocks match the source language ({lang}). Check the setting or use selection explanation.",
+  "没有需要翻译的正文段落": "No body text to translate",
+  "翻译中 {done}/{total}（点此停止）": "Translating {done}/{total} (click to stop)",
+  "开始翻译：{total} 段（点此停止）": "Translating {total} blocks (click to stop)",
+  "补译 {n} 段…": "Retranslating {n} blocks…",
+  "已恢复原文": "Original text restored",
+  "播放被浏览器拦下了，再点一次试试": "The browser blocked playback; press play again",
+  "语速 {rate} 倍": "Speed {rate}×",
+  "这段超过 {max} 字，只朗读前 {max} 字": "Over {max} characters; reading the first {max} only",
+  "浏览器拦下了自动播放，再点一次 ▶ 就开始": "The browser blocked autoplay; press ▶ to start",
+  "「{voice}」没取到音频，已改用本机语音": "No audio for “{voice}”; using the system voice",
+  "「{voice}」还没配置好发音模型或音色，已改用本机语音": "“{voice}” has no speech model or voice configured; using the system voice",
+  "音色已切到「{name}」，试听中…": "Voice switched to “{name}”, previewing…",
+  "这个浏览器不支持语音朗读，换 Chrome / Edge": "This browser has no speech synthesis; use Chrome or Edge",
+  "本机语音不可用：没读到系统音色，请改用接口发音": "System speech unavailable: no system voices; use API or Edge voices",
+  "本机没有「{lange}」音色，建议改用 Edge 或接口发音": "No system voice for {lange}; try Edge or API voices",
+  "本机没有英文音色，建议改用 Edge 或接口发音": "No English system voice; try Edge or API voices",
+  "发音失败：{err}": "Speech failed: {err}",
+
+  // ---- 页内 UI：悬停卡 ----
+  "发音按钮": "Speak",
+  "解析（点击）": "Explain (click)",
+  "用本地模型解析（点击）": "Explain with the local model (click)",
+  "查询中…": "Looking up…",
+  "完整解析": "Full explanation",
+  "在解析面板里打开「{word}」的完整解析": "Open the full explanation of “{word}” in the panel",
+  "查询失败：{err}": "Lookup failed: {err}",
+  "没查到释义": "No definition found",
+  "音": "IPA",
+  "义": "meaning",
+  "记": "memory",
+  "英式发音": "UK pronunciation",
+  "美式发音": "US pronunciation",
+  "{name}发音": "{name} pronunciation",
+  "音标": "IPA",
+  "释义": "meaning",
+  "记忆": "memory",
+
+  // ---- 页内 UI：解析面板 ----
+  "返回上一个解析": "Back to the previous explanation",
+  "返回": "Back",
+  "复制全部内容": "Copy everything",
+  "复制": "Copy",
+  "关闭（Esc）": "Close (Esc)",
+  "关闭": "Close",
+  "就这段解析继续提问…": "Ask a follow-up about this explanation…",
+  "提问": "Ask",
+  "提问中…": "Asking…",
+  "问：{q}": "Q: {q}",
+  "请求模型中…": "Waiting for the model…",
+  "出错：{err}": "Error: {err}",
+  "回答达到长度上限，可能不完整；可在设置中调大 max_tokens。": "The answer hit the length limit and may be incomplete; raise max_tokens in settings.",
+  "（模型返回为空）": "(the model returned nothing)",
+  "模型解析中": "Explaining",
+  "重试": "Retry",
+  "重试中…": "Retrying…",
+  "重试中": "Retrying",
+  "原文": "Original",
+  "单词解析": "Word explanation",
+  "句子解析": "Sentence explanation",
+  "解析中": "Explaining",
+  "生成中": "Generating",
+  "…（流式预览已截断，完整内容见生成结果）": "… (live preview truncated; see the final result)",
+  "失败": "Failed",
+  "模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。":
+    "The model returned nothing. Retry; if it keeps happening, raise the output limit in settings.",
+  "缓存 · {secs}s": "cached · {secs}s",
+  "原文超过 2000 字，只解析了前 2000 字。": "The text exceeded 2000 characters; only the first 2000 were explained.",
+  "输出达到长度上限，解析可能不完整；可调大 max_tokens 或缩短选段后重试。":
+    "The output hit the length limit and may be incomplete; raise max_tokens or shorten the selection.",
+  "译文": "Translation",
+  "翻译中": "Translating",
+  "发音音色：{name}（点击切换）": "Voice: {name} (click to change)",
+  "已复制": "Copied",
+  "音色": "voice",
+
+  // ---- 页内 UI：翻译助手 ----
+  "清空对话": "Clear chat",
+  "清空": "Clear",
+  "拖动调整输入框高度": "Drag to resize the input box",
+  "输入要翻译的内容…（Enter 发送，Shift+Enter 换行）": "Type something to translate… (Enter to send, Shift+Enter for a new line)",
+  "翻译风格": "Style",
+  "自然流畅": "Natural",
+  "正式书面": "Formal",
+  "口语日常": "Casual",
+  "发送": "Send",
+  "当前页面": "Current page",
+  "自动识别 → {tgt}": "auto-detected → {tgt}",
+  "你好，我是翻译助手。发来的内容默认直接翻译，按内容给几个版本，每个版本一句简短说明（当前 {pair}；{tgt}内容译回{rev}）；要解释或问答请先说「不要翻译」。左下角可选翻译风格。":
+    "Hi, I'm the translation assistant. Anything you send is translated by default into a few versions with a one-line note each (currently {pair}; {tgt} text is translated back to {rev}). Say “do not translate” if you want an explanation instead. Pick a style at the bottom left.",
+  "思考中…": "Thinking…",
+  "扩展刚重新加载过，这个页面还在用旧脚本。按 Ctrl+R / ⌘R 刷新页面后重试。":
+    "The extension was just reloaded and this page still runs the old script. Press Ctrl+R / ⌘R and try again.",
+  "扩展后台未响应。可到 chrome://extensions 点该扩展的「重新加载」，再刷新本页。":
+    "The extension background is not responding. Reload the extension at chrome://extensions, then refresh this page.",
+
+  // ---- 页内 UI：播放器 / 音色菜单 ----
+  "播放": "Play",
+  "暂停": "Pause",
+  "播放进度": "Playback progress",
+  "切换语速": "Change speed",
+  "正在取语音": "Fetching audio",
+  "本机语音 · 无进度": "System speech · no progress",
+  "载入中…": "Loading…",
+  "OpenAI 兼容 · /v1/audio/speech": "OpenAI-compatible · /v1/audio/speech",
+  "神经音色 · 在设置页按发音语言选择": "Neural voices · pick per language in settings",
+  "离线 · 使用系统语音": "Offline · uses system voices",
+  " · 未配置模型，去设置页填写": " · no model configured, set it in Options",
+  " · 未选音色，去设置页拉取音色列表": " · no voice selected, fetch the voice list in Options",
+
+  // ---- 模型侧提示词（缩短用）与错误 ----
+  "已取消": "Cancelled",
+  "请求超时（超过 {secs} 秒）": "Request timed out (over {secs}s)",
+  "连不上 {root}（本机地址或端口不对，服务没起）": "Cannot reach {root} (wrong local address/port, or the server is down)",
+  "连不上 {root}（检查接口地址是否正确、服务端是否可访问）": "Cannot reach {root} (check the endpoint URL and server availability)",
+  "模型返回空内容。请重试；若频繁出现，可在设置中调大输出长度上限或调小每批字符数":
+    "The model returned nothing. Retry; if it keeps happening, raise the output limit or lower characters per batch.",
+  "接口返回的不是 JSON：{raw}": "The endpoint did not return JSON: {raw}",
+
+  // ---- 设置页：音色与状态 ----
+  "未知": "unknown",
+  "自动检测": "auto-detect",
+  "（同美音）": "(same as US)",
+  "（默认 Sonia）": "(Sonia by default)",
+  "（未选音色）": "(no voice selected)",
+  "（该语言暂无音色）": "(no voices for this language)",
+  "（先拉取音色列表）": "(fetch the voice list first)",
+  "（默认 Jenny）": "(Jenny by default)",
+  "（没读到{lang}系统音色）": "(no {lang} system voices found)",
+  "（未读到系统音色）": "(no system voices found)",
+  "自定义…": "Custom…",
+  "输入音色名，如 {guess}": "Enter a voice name, e.g. {guess}",
+  "{lang}音色": "{lang} voice",
+  "Edge 该语言神经音色": "Edge neural voices for this language",
+  "本机该语言音色": "system voices for this language",
+  "接口返回的该语言音色": "voices returned by the API for this language",
+  "Edge 神经音色，默认 Jenny": "Edge neural voice, Jenny by default",
+  "接口音色，先拉取列表": "API voices, fetch the list first",
+  "本机系统音色": "system voices",
+  "{lang}音色：{voice}": "{lang} voice: {voice}",
+  "{lang}音色：{text}": "{lang} voice: {text}",
+  "（未选）": "(none)",
+  "（不存在，换一个）": "(missing, pick another)",
+  "还没读到系统音色": "no system voices found yet",
+  "还没填发音模型": "no speech model set yet",
+  "还没选该语言的音色，先拉取音色列表": "no voice for this language yet, fetch the voice list",
+  "美音：{voice}": "US: {voice}",
+  "英音：{voice}": "UK: {voice}",
+  "还没选接口音色，先拉取音色列表": "no API voice yet, fetch the voice list",
+  "可在上方「发音语言」里切换": "you can switch above under “Speech language”",
+  "找到 {n} 个对话模型{skipped}，已选中 {name}，记得点保存": "Found {n} chat models{skipped}; selected {name} — remember to save",
+  "（已过滤 {m} 个向量/重排模型）": " ({m} embedding/rerank models filtered out)",
+  "接口发音还没选音色，先在下面点「拉取音色列表」": "No API voice selected yet; press “Fetch voice list” below",
+  "接口发音还没选「{lang}」音色，先拉取音色列表": "No {lang} voice selected for API speech; fetch the voice list first",
+  "接口发音没取到音频：{err}（可换一个音色）": "No audio from the API voice: {err} (try another voice)",
+  "空音频": "empty audio",
+  "Edge 没有「{lang}」音色，换一种语言试试": "Edge has no {lang} voice; try another language",
+  "Edge 发音没取到音频：{err}（可换一个音色）": "No audio from the Edge voice: {err} (try another voice)",
+  "本机没有「{name}」这个音色，请在音色列表里换一个": "No system voice named {name}; pick another one in the list",
+  "本机没有「{lang}」音色，请在系统里安装对应的语音包": "No system voice for {lang}; install the matching speech pack",
+  "系统默认": "system default",
+  "（系统没有英音音色，沿用美音）": " (no UK system voice, using the US one)",
+  "不可用（没读到该语言的系统音色）": "unavailable (no system voices for this language)",
+  "不可用（系统里没有该音色）": "unavailable (the system has no such voice)",
+  "不可用（Edge 没有该语言音色）": "unavailable (Edge has no voice for this language)",
+  "不可用（Chrome 里设置页无法试听，请到网页里试听）": "unavailable (Chrome cannot preview from the settings page; try it on a web page)",
+  "不可用（{err}）": "unavailable ({err})",
+  "不可用（未填写发音模型）": "unavailable (no speech model set)",
+  "不可用（未选音色）": "unavailable (no voice selected)",
+  "可用（系统默认）": "available (system default)",
+
+  // ---- 页内 UI：补充 ----
+  "英": "UK",
+  "美": "US",
+  "翻译中断：{err}{done}": "Translation interrupted: {err}{done}",
+  "（已译 {ok} 段）": " ({ok} blocks done)",
+  "全部译完：{ok} 段{failed}{more}": "Done: {ok} blocks{failed}{more}",
+  "（{failed} 段失败）": " ({failed} failed)",
+  "，还有更多内容，再点一次继续": ", more content remains — click again to continue",
+  "Edge 连接已断开": "Edge connection closed",
+  "取不到 Edge 发音凭据": "Could not get Edge speech credentials",
+  "Edge 连接超时": "Edge connection timed out",
+  "Edge 连不上": "Cannot reach Edge",
+  "Edge 握手被拒绝": "Edge handshake rejected",
+  "没有要朗读的文本": "Nothing to read",
+  "Edge 合成超时": "Edge synthesis timed out",
+  "Edge 返回了空音频": "Edge returned empty audio",
+  "Edge 返回的不是音频": "Edge did not return audio",
+  "缓存 · ": "cached · ",
+
+  // ---- 后台报错 ----
+  "请先在设置页填写接口地址": "Set the endpoint in the settings page first",
+  "接口地址格式无效，请填写完整 http:// 或 https:// 地址": "Invalid endpoint URL; enter a full http:// or https:// address",
+  "接口地址仅支持 http:// 或 https:// 协议": "The endpoint must use http:// or https://",
+  "请先在设置页填写模型名": "Set the model name in the settings page first",
+  "（拿到的是 HTML 网页而非 JSON：前面挡着登录/拦截页，Bearer 头过不去）": " (got an HTML page instead of JSON: a login or block page is in the way, so the Bearer header did not get through)",
+
+  // ---- 静态页面 ----
+  "跟随浏览器": "Follow browser",
+  "快捷键": "Shortcut",
+  "切换翻译；译文中途点左下角状态条可停止。": "toggles translation; click the status bar at the bottom left to stop midway."
+};
+
+// 初始语言：跟随浏览器，设置页读到的 uiLang 会覆盖它
+var LT_CUR = (typeof navigator !== "undefined" && navigator.language) ? ltDetectLang() : "zh";
+
+function ltDetectLang() {
+  var nav = (typeof navigator !== "undefined" && navigator) || {};
+  var list = [nav.language].concat(nav.languages || []);
+  for (var i = 0; i < list.length; i++) {
+    var v = String(list[i] || "").toLowerCase();
+    if (!v) continue;
+    return v.indexOf("zh") === 0 ? "zh" : "en";
+  }
+  return "zh";
+}
+
+// 把设置里的 uiLang（auto/zh/en，含旧值）归一成实际语言
+function ltLang(raw) {
+  var v = String(raw == null ? "" : raw).trim().toLowerCase();
+  if (v === "zh" || v === "zh-cn" || v === "zh-tw" || v === "zh-hk" || v === "cn") return "zh";
+  if (v === "en" || v === "en-us" || v === "en-gb") return "en";
+  if (v === "auto" || v === "browser" || v === "") return ltDetectLang();
+  return ltDetectLang();
+}
+
+// 用给定语言（不改变全局状态）取文案
+function ltText(lang, zh, vars) {
+  var table = lang === "en" ? LT_EN : null;
+  var out = table && Object.prototype.hasOwnProperty.call(table, zh) ? table[zh] : zh;
+  if (vars) {
+    out = String(out).replace(/\{(\w+)\}/g, function (full, key) {
+      return Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : full;
+    });
+  }
+  return out;
+}
+
+// 以当前语言取文案；key 就是中文原文
+function ltT(zh, vars) {
+  return ltText(LT_CUR, zh, vars);
+}
+
+function ltSetLang(raw) {
+  LT_CUR = ltLang(raw);
+  return LT_CUR;
+}
+
+function ltCurLang() {
+  return LT_CUR;
+}
+
+// 语言规范名（中文）→ 当前语言下的显示名
+function ltLangLabel(name) {
+  return ltLangLabelFor(name, LT_CUR);
+}
+
+// 语言规范名（中文）→ 指定语言下的显示名
+function ltLangLabelFor(name, lang) {
+  const raw = String(name == null ? "" : name).trim();
+  if (!raw) return raw;
+  if (lang !== "en") return raw;
+  return LT_LABELS_EN[raw] || raw;
+}
+
+function ltLangShort(name) {
+  var raw = String(name == null ? "" : name).trim();
+  if (!raw) return raw;
+  if (LT_CUR === "en") return LT_SHORT_EN[raw] || raw.slice(0, 4).toUpperCase();
+  if (raw === "繁体中文") return "繁";
+  return raw.replace(/[语文]$/, "") || raw;
+}
+
+// 给静态页面用：data-i18n / data-i18n-ph / data-i18n-title / data-i18n-aria
+function ltApplyI18n(root) {
+  var doc = root || (typeof document !== "undefined" ? document : null);
+  if (!doc || !doc.querySelectorAll) return;
+  var nodes = doc.querySelectorAll("[data-i18n]");
+  for (var i = 0; i < nodes.length; i++) {
+    var el = nodes[i];
+    var key = el.getAttribute("data-i18n") || "";
+    if (!key) {
+      // data-i18n 不带值时以元素自身文本作为 key：首次应用后把中文原文写回属性，
+      // 这样中英来回切换时仍按原文取译文，不会卡在上一种语言
+      key = String(el.textContent || "").trim();
+      if (key) el.setAttribute("data-i18n", key);
+    }
+    el.textContent = ltT(key);
+  }
+  var phs = doc.querySelectorAll("[data-i18n-ph]");
+  for (var j = 0; j < phs.length; j++) {
+    var p = phs[j];
+    p.setAttribute("placeholder", ltT(p.getAttribute("data-i18n-ph") || p.getAttribute("placeholder") || ""));
+  }
+  var tts = doc.querySelectorAll("[data-i18n-title]");
+  for (var k = 0; k < tts.length; k++) {
+    var tt = tts[k];
+    tt.setAttribute("title", ltT(tt.getAttribute("data-i18n-title") || tt.getAttribute("title") || ""));
+  }
+  var arias = doc.querySelectorAll("[data-i18n-aria]");
+  for (var n = 0; n < arias.length; n++) {
+    var ar = arias[n];
+    ar.setAttribute("aria-label", ltT(ar.getAttribute("data-i18n-aria") || ar.getAttribute("aria-label") || ""));
+  }
+  if (doc.documentElement) doc.documentElement.setAttribute("lang", LT_CUR === "en" ? "en" : "zh-CN");
+}
+
+if (typeof window !== "undefined") {
+  window.ltT = ltT;
+  window.ltLang = ltLang;
+  window.ltText = ltText;
+  window.ltSetLang = ltSetLang;
+  window.ltLangLabel = ltLangLabel;
+  window.ltLangLabelFor = ltLangLabelFor;
+  window.ltLangShort = ltLangShort;
+  window.ltApplyI18n = ltApplyI18n;
+}

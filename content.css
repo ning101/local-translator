@@ -190,12 +190,13 @@
 }
 
 .lt-mini-pron-btn {
-  width: 22px;
+  min-width: 22px;
+  width: auto;
   height: 20px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 0;
+  padding: 0 5px;
   border: 1px solid #e2e2dc;
   border-radius: 6px;
   background: #fff;

@@ -1,0 +1,18 @@
+{
+  "appName": {
+    "message": "本地模型翻译",
+    "description": "扩展在 chrome://extensions 与应用商店里显示的名称"
+  },
+  "appDesc": {
+    "message": "调用本地或自建 OpenAI 兼容模型接口做网页双语翻译与语法解析。请求只发往你自己配置的接口，不经过任何第三方；发音可切换为离线本机语音。",
+    "description": "扩展描述"
+  },
+  "actionTitle": {
+    "message": "本地模型翻译",
+    "description": "工具栏按钮提示"
+  },
+  "cmdTranslatePage": {
+    "message": "翻译当前页面",
+    "description": "快捷键说明"
+  }
+}

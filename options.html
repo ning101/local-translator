@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>本地模型翻译 · 设置</title>
+<title data-i18n>本地模型翻译 · 设置</title>
 <style>
   :root {
     --bg: #f5f5f2;
@@ -118,189 +118,178 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>本地模型翻译 · 设置</h1>
-    <p>翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。</p>
+    <h1 data-i18n>本地模型翻译 · 设置</h1>
+    <p data-i18n>翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。</p>
   </header>
 
   <section class="card">
-    <h2>模型接口</h2>
-    <p class="sub">翻译、解析、追问和翻译助手共用这一组配置。</p>
+    <h2 data-i18n>界面与提示词</h2>
+    <p class="sub" data-i18n>菜单、设置页、页内面板以及发给模型的提示词语言。默认跟随浏览器，可在这里固定。</p>
 
     <div class="field">
-      <label for="endpoint">接口地址 <span>OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions</span></label>
-      <input id="endpoint" placeholder="https://你的接口地址/v1" />
+      <label for="uiLang"><span data-i18n>界面语言</span> <span id="browserLangHint"></span></label>
+      <select id="uiLang">
+        <option value="auto" data-i18n>跟随浏览器</option>
+        <option value="zh" data-i18n>中文</option>
+        <option value="en">English</option>
+      </select>
+      <div class="note" data-i18n>选择后立即生效并自动保存：本页、右键菜单与网页里的解析面板、悬停卡片、翻译助手都会一起换成新语言。</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2 data-i18n>模型接口</h2>
+    <p class="sub" data-i18n>翻译、解析、追问和翻译助手共用这一组配置。</p>
+
+    <div class="field">
+      <label for="endpoint"><span data-i18n>接口地址</span> <span data-i18n>OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions</span></label>
+      <input id="endpoint" data-i18n-ph="https://你的接口地址/v1" placeholder="https://你的接口地址/v1" />
     </div>
 
     <div class="field">
-      <label for="model">模型 <span>点右侧按钮从接口拉取</span></label>
+      <label for="model"><span data-i18n>模型</span> <span data-i18n>点右侧按钮从接口拉取</span></label>
       <div class="row">
-        <input id="model" placeholder="选择或手填模型 ID" />
-        <button id="fetchModels" class="fit">拉取列表</button>
+        <input id="model" data-i18n-ph="选择或手填模型 ID" placeholder="选择或手填模型 ID" />
+        <button id="fetchModels" class="fit" data-i18n>拉取列表</button>
       </div>
       <select id="modelList" style="margin-top:8px; display:none"></select>
     </div>
 
     <div class="field">
-      <label for="apiKey">API Key <span>接口需要鉴权时填写；只填值，不要带「Bearer 」</span></label>
+      <label for="apiKey"><span data-i18n>API Key</span> <span data-i18n>接口需要鉴权时填写；只填值，不要带「Bearer 」</span></label>
       <div class="row">
-        <input id="apiKey" type="password" placeholder="填入接口要求的 Key；不校验鉴权可留空" />
-        <button id="toggleKey" type="button" class="fit" style="min-width:72px">显示</button>
+        <input id="apiKey" type="password" data-i18n-ph="填入接口要求的 Key；不校验鉴权可留空" placeholder="填入接口要求的 Key；不校验鉴权可留空" />
+        <button id="toggleKey" type="button" class="fit" style="min-width:72px" data-i18n>显示</button>
       </div>
     </div>
   </section>
 
   <section class="card">
-    <h2>翻译</h2>
-    <p class="sub">控制整页翻译的语言方向、分批与输出预算。</p>
+    <h2 data-i18n>翻译</h2>
+    <p class="sub" data-i18n>控制整页翻译的语言方向、分批与输出预算。</p>
 
     <div class="field">
-      <label>翻译语言 <span>默认英译中，可点「⇄」快速互换，也支持其他语言</span></label>
+      <label><span data-i18n>翻译语言</span> <span data-i18n>默认英译中，可点「⇄」快速互换，源语言支持自动检测</span></label>
       <div class="row" style="align-items:center">
-        <select id="sourceLang" aria-label="源语言">
-          <option value="自动检测">源语言：自动检测</option>
-          <option value="英文">源语言：英文</option>
-          <option value="中文">源语言：中文</option>
-          <option value="日文">源语言：日文</option>
-          <option value="韩文">源语言：韩文</option>
-          <option value="法语">源语言：法语</option>
-          <option value="德语">源语言：德语</option>
-          <option value="西班牙语">源语言：西班牙语</option>
-          <option value="俄语">源语言：俄语</option>
-          <option value="葡萄牙语">源语言：葡萄牙语</option>
-          <option value="意大利语">源语言：意大利语</option>
-          <option value="阿拉伯语">源语言：阿拉伯语</option>
-        </select>
-        <button id="swapLang" type="button" class="fit" title="互换源语言和目标语言" style="padding:8px 12px">⇄</button>
-        <select id="targetLang" aria-label="目标语言">
-          <option value="中文">目标：中文</option>
-          <option value="繁体中文">目标：繁体中文</option>
-          <option value="英文">目标：英文</option>
-          <option value="日文">目标：日文</option>
-          <option value="韩文">目标：韩文</option>
-          <option value="法语">目标：法语</option>
-          <option value="德语">目标：德语</option>
-          <option value="西班牙语">目标：西班牙语</option>
-          <option value="俄语">目标：俄语</option>
-          <option value="葡萄牙语">目标：葡萄牙语</option>
-          <option value="意大利语">目标：意大利语</option>
-          <option value="阿拉伯语">目标：阿拉伯语</option>
-        </select>
+        <select id="sourceLang" data-i18n-aria="源语言" aria-label="源语言"></select>
+        <button id="swapLang" type="button" class="fit" data-i18n-title="互换源语言和目标语言" title="互换源语言和目标语言" style="padding:8px 12px">⇄</button>
+        <select id="targetLang" data-i18n-aria="目标语言" aria-label="目标语言"></select>
       </div>
     </div>
 
     <div class="grid">
       <div class="field">
-        <label for="chunkChars">每批字符数 <span>调小能让首批译文更早出现</span></label>
+        <label for="chunkChars"><span data-i18n>每批字符数</span> <span data-i18n>调小能让首批译文更早出现</span></label>
         <input id="chunkChars" type="number" min="120" max="8000" step="100" />
       </div>
       <div class="field">
-        <label for="concurrency">并发策略 <span>自动识别单槽本地模型或高并发远程接口</span></label>
+        <label for="concurrency"><span data-i18n>并发策略</span> <span data-i18n>自动识别单槽本地模型或高并发远程接口</span></label>
         <select id="concurrency">
-          <option value="0">自动适配（推荐）</option>
-          <option value="1">1（串行 · 单槽本地模型）</option>
+          <option value="0" data-i18n>自动适配（推荐）</option>
+          <option value="1" data-i18n>1（串行 · 单槽本地模型）</option>
           <option value="2">2</option>
           <option value="3">3</option>
-          <option value="4">4（高并发接口）</option>
+          <option value="4" data-i18n>4（高并发接口）</option>
           <option value="6">6</option>
         </select>
       </div>
       <div class="field">
-        <label for="maxTokens">max_tokens <span>限制单次输出；被截断时会自动拆小重试</span></label>
+        <label for="maxTokens"><span data-i18n>max_tokens</span> <span data-i18n>限制单次输出；被截断时会自动拆小重试</span></label>
         <input id="maxTokens" type="number" min="200" max="8000" step="100" />
       </div>
       <div class="field">
-        <label for="temperature">temperature <span>用于解析和追问；翻译固定 0</span></label>
+        <label for="temperature"><span data-i18n>temperature</span> <span data-i18n>用于解析和追问；翻译固定 0</span></label>
         <input id="temperature" type="number" min="0" max="2" step="0.1" />
       </div>
       <div class="field">
-        <label for="timeoutMs">超时（毫秒）</label>
+        <label for="timeoutMs" data-i18n>超时（毫秒）</label>
         <input id="timeoutMs" type="number" min="10000" max="600000" step="5000" />
       </div>
     </div>
 
     <div class="field">
-      <label for="extraRule">额外要求（术语/译法） <span>会加入翻译、解析和助手的 prompt</span></label>
-      <textarea id="extraRule" placeholder="例如：技术术语保留英文，不要意译"></textarea>
+      <label for="extraRule"><span data-i18n>额外要求（术语/译法）</span> <span data-i18n>会加入翻译、解析和助手的 prompt</span></label>
+      <textarea id="extraRule" data-i18n-ph="例如：技术术语保留英文，不要意译" placeholder="例如：技术术语保留英文，不要意译"></textarea>
     </div>
   </section>
 
   <section class="card">
-    <h2>发音</h2>
-    <p class="sub">解析面板与悬停卡片的发音。切换发音方式或改动音色会立即试听；检测按钮只请求音频、不播放。</p>
+    <h2 data-i18n>发音</h2>
+    <p class="sub" data-i18n>解析面板与悬停卡片的发音。切换发音方式或改动音色会立即试听；检测按钮只请求音频、不播放。</p>
 
     <div class="field">
-      <label>发音方式 <span>先选来源，再选发音语言，然后挑该语言的音色</span></label>
+      <label><span data-i18n>发音方式</span> <span data-i18n>先选来源，再选发音语言，然后挑该语言的音色</span></label>
       <div class="segrow">
-        <label class="seg"><input type="radio" name="speechSource" value="api" />接口发音</label>
-        <label class="seg"><input type="radio" name="speechSource" value="edge" checked />Edge 发音</label>
-        <label class="seg"><input type="radio" name="speechSource" value="local" />本机系统发音</label>
+        <label class="seg"><input type="radio" name="speechSource" value="api" /> <span data-i18n>接口发音</span></label>
+        <label class="seg"><input type="radio" name="speechSource" value="edge" checked /> <span data-i18n>Edge 发音</span></label>
+        <label class="seg"><input type="radio" name="speechSource" value="local" /> <span data-i18n>本机系统发音</span></label>
       </div>
     </div>
 
     <div class="field" id="voiceLangField">
-      <label for="voiceLang">发音语言 <span>只列翻译支持的语言；默认英文（分美音 / 英音）</span></label>
+      <label for="voiceLang"><span data-i18n>发音语言</span> <span data-i18n>默认跟随源语言；英文分美音 / 英音，其他语言各一个音色</span></label>
       <select id="voiceLang"></select>
     </div>
 
     <div class="grid">
       <div class="field" id="voiceUSField">
-        <label for="voiceUS"><span id="usLabel">美音</span> <span id="usHint">默认</span></label>
+        <label for="voiceUS"><span id="usLabel" data-i18n>美音</span> <span id="usHint" data-i18n>默认</span></label>
         <select id="voiceUS"></select>
-        <input id="voiceUSCustom" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
+        <input id="voiceUSCustom" data-i18n-ph="输入音色名" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
       </div>
       <div class="field" id="voiceUKField">
-        <label for="voiceUK">英音 <span>留空 = 自动选英音音色（接口发音沿用美音音色）</span></label>
+        <label for="voiceUK"><span data-i18n>英音</span> <span data-i18n>留空 = 自动选英音音色（接口发音沿用美音音色）</span></label>
         <select id="voiceUK"></select>
-        <input id="voiceUKCustom" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
+        <input id="voiceUKCustom" data-i18n-ph="输入音色名" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
       </div>
     </div>
-    <div class="note" style="margin:-8px 0 18px">三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里）；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。接口 / Edge 发音也可选「自定义…」手填音色名。</div>
+    <div class="note" style="margin:-8px 0 18px" data-i18n>三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里）；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。接口 / Edge 发音也可选「自定义…」手填音色名。</div>
 
     <div class="field">
       <div class="row" style="align-items:center">
-        <button id="previewUS" type="button" class="fit">试听美音</button>
-        <button id="previewUK" type="button" class="fit">试听英音</button>
-        <button id="checkVoices" type="button" class="fit">检测两个音</button>
+        <button id="previewUS" type="button" class="fit" data-i18n>试听美音</button>
+        <button id="previewUK" type="button" class="fit" data-i18n>试听英音</button>
+        <button id="checkVoices" type="button" class="fit" data-i18n>检测两个音</button>
       </div>
       <div class="note" id="voiceState"></div>
       <div class="note" id="previewTip"></div>
     </div>
 
     <div class="field">
-      <label for="ttsRate">句子发音语速 <span>解析面板的播放器上点「1×」也能随手切</span></label>
+      <label for="ttsRate"><span data-i18n>句子发音语速</span> <span data-i18n>解析面板的播放器上点「1×」也能随手切</span></label>
       <select id="ttsRate">
-        <option value="0.5">0.5× 慢速跟读</option>
+        <option value="0.5" data-i18n>0.5× 慢速跟读</option>
         <option value="0.75">0.75×</option>
-        <option value="1">1× 原速</option>
+        <option value="1" data-i18n>1× 原速</option>
         <option value="1.25">1.25×</option>
         <option value="1.5">1.5×</option>
       </select>
-      <div class="note">只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。</div>
+      <div class="note" data-i18n>只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。</div>
     </div>
 
     <div class="subgroup" id="apiConfig">
-      <h3>接口发音配置</h3>
-      <p class="sub">只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。</p>
+      <h3 data-i18n>接口发音配置</h3>
+      <p class="sub" data-i18n>只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。</p>
 
       <div class="field">
-        <label for="ttsModel">发音模型 <span>OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts</span></label>
-        <input id="ttsModel" placeholder="填写语音模型 ID" />
+        <label for="ttsModel"><span data-i18n>发音模型</span> <span data-i18n>OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts</span></label>
+        <input id="ttsModel" data-i18n-ph="填写语音模型 ID" placeholder="填写语音模型 ID" />
       </div>
 
       <div class="grid">
         <div class="field">
-          <label for="ttsEndpoint">发音接口地址 <span>留空沿用上面的接口地址</span></label>
-          <input id="ttsEndpoint" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
+          <label for="ttsEndpoint"><span data-i18n>发音接口地址</span> <span data-i18n>留空沿用上面的接口地址</span></label>
+          <input id="ttsEndpoint" data-i18n-ph="https://你的接口地址/v1 或完整 /audio/speech" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
         </div>
         <div class="field">
-          <label for="ttsApiKey">发音 API Key <span>留空沿用上面的 Key</span></label>
-          <input id="ttsApiKey" type="password" placeholder="留空 = 同上" />
+          <label for="ttsApiKey"><span data-i18n>发音 API Key</span> <span data-i18n>留空沿用上面的 Key</span></label>
+          <input id="ttsApiKey" type="password" data-i18n-ph="留空 = 同上" placeholder="留空 = 同上" />
         </div>
       </div>
 
       <div class="field">
         <div class="row" style="align-items:center">
-          <button id="fetchVoices" type="button" class="fit">拉取音色列表</button>
+          <button id="fetchVoices" type="button" class="fit" data-i18n>拉取音色列表</button>
           <span id="voiceTip" style="flex:1;min-width:0;font-size:12px;color:var(--muted)"></span>
         </div>
       </div>
@@ -308,34 +297,43 @@
   </section>
 
   <section class="card">
-    <h2>解析与交互</h2>
-    <p class="sub">网页上的划词解析与悬停单词卡片。</p>
+    <h2 data-i18n>解析与交互</h2>
+    <p class="sub" data-i18n>网页上的划词解析与悬停单词卡片。</p>
 
     <div class="check">
       <input type="checkbox" id="selectionButton" />
       <div>
-        <label for="selectionButton">选中文字时显示「析」按钮</label>
-        <div class="note">关掉后仍可用右键菜单「用本地模型解析这段」。</div>
+        <label for="selectionButton" data-i18n>选中文字时显示「析」按钮</label>
+        <div class="note" data-i18n>关掉后仍可用右键菜单「用本地模型解析这段」。</div>
       </div>
     </div>
 
     <div class="check">
       <input type="checkbox" id="hoverExplain" />
       <div>
-        <label for="hoverExplain">页面上鼠标悬停约 1 秒弹小卡片</label>
-        <div class="note">悬停英文单词约 1 秒弹出音标、释义与记忆钩子；点击卡片右下角「完整解析」展开详情。</div>
+        <label for="hoverExplain" data-i18n>页面上鼠标悬停约 1 秒弹小卡片</label>
+        <div class="note" data-i18n>悬停单词约 1 秒弹出音标、释义与记忆钩子；点击卡片右下角「完整解析」展开详情。英文按单词切分，中日韩等语言按分词取词。</div>
+      </div>
+    </div>
+
+    <div class="check">
+      <input type="checkbox" id="hoverSpeak" />
+      <div>
+        <label for="hoverSpeak" data-i18n>词卡自动发音</label>
+        <div class="note" data-i18n>悬停卡片出现后自动朗读该词，不用再点发音按钮。</div>
       </div>
     </div>
   </section>
 
   <div class="actionbar">
-    <button id="save" class="primary">保存</button>
-    <button id="test">测试连接</button>
-    <button id="clear">清空缓存（翻译 + 解析）</button>
+    <button id="save" class="primary" data-i18n>保存</button>
+    <button id="test" data-i18n>测试连接</button>
+    <button id="clear" data-i18n>清空缓存（翻译 + 解析）</button>
     <div id="status"></div>
   </div>
 </div>
 
+<script src="i18n.js"></script>
 <script src="options.js"></script>
 </body>
 </html>

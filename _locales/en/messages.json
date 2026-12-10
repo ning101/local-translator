@@ -1,0 +1,18 @@
+{
+  "appName": {
+    "message": "Local Model Translator",
+    "description": "Extension name shown in chrome://extensions and the store"
+  },
+  "appDesc": {
+    "message": "Bilingual web page translation and grammar explanation through your own local or self-hosted OpenAI-compatible model. Requests only go to the endpoint you configure; speech can fall back to an offline system voice.",
+    "description": "Extension description"
+  },
+  "actionTitle": {
+    "message": "Local Model Translator",
+    "description": "Toolbar button tooltip"
+  },
+  "cmdTranslatePage": {
+    "message": "Translate the current page",
+    "description": "Keyboard shortcut description"
+  }
+}

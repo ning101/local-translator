@@ -15,6 +15,8 @@ zip -r -q "$OUT" \
   background.js \
   content.js \
   content.css \
+  i18n.js \
+  _locales \
   popup.html popup.js \
   options.html options.js \
   icons \
@@ -26,7 +28,8 @@ if ! unzip -l "$OUT" | grep -q ' manifest.json$'; then
   exit 1
 fi
 
-for f in icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png; do
+for f in icons/icon16.png icons/icon32.png icons/icon48.png icons/icon128.png \
+         i18n.js _locales/en/messages.json _locales/zh_CN/messages.json; do
   if ! unzip -l "$OUT" | grep -q " $f$"; then
     echo "✗ 缺少 $f" >&2
     exit 1

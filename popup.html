@@ -24,42 +24,46 @@
 </style>
 </head>
 <body>
-  <h1>本地模型翻译</h1>
+  <h1 data-i18n>本地模型翻译</h1>
+
 
   <div class="row">
-    <button id="translate" class="primary" title="整页一次性译完，进度条点一下可中途停止">翻译本页</button>
-    <button id="assistant" title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问">翻译助手</button>
+    <button id="translate" class="primary" data-i18n-title="整页一次性译完，进度条点一下可中途停止" title="整页一次性译完，进度条点一下可中途停止"><span data-i18n>翻译本页</span></button>
+    <button id="assistant" data-i18n-title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问" title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问"><span data-i18n>翻译助手</span></button>
   </div>
   <div id="tabHint" class="tab-hint"></div>
   <div style="font-size:11px;color:#8a8a86;margin:-4px 0 10px">
-    快捷键 <code>Alt+T</code> 切换翻译；译文中途点左下角状态条可停止。
+    <span data-i18n>快捷键</span> <code>Alt+T</code> <span data-i18n>切换翻译；译文中途点左下角状态条可停止。</span>
   </div>
+
 
   <button id="hover" class="toggle">
     <span id="hoverLabel">页面悬停约 1 秒弹卡片：关</span>
     <span class="dot"></span>
   </button>
 
-  <label for="mode">显示方式</label>
+
+  <label for="mode" data-i18n>显示方式</label>
   <select id="mode">
-    <option value="dual">双语对照</option>
-    <option value="only">只显示译文</option>
+    <option value="dual" data-i18n>双语对照</option>
+    <option value="only" data-i18n>只显示译文</option>
   </select>
 
-  <label for="voice" style="margin-top:10px">发音音色</label>
+  <label for="voice" style="margin-top:10px" data-i18n>发音音色</label>
   <select id="voice">
-    <option value="api">接口发音（/v1/audio/speech）</option>
-    <option value="edge">Edge 发音（神经音色 · 需联网）</option>
-    <option value="local">本机系统发音（离线）</option>
+    <option value="api" data-i18n>接口发音（/v1/audio/speech）</option>
+    <option value="edge" data-i18n>Edge 发音（神经音色 · 需联网）</option>
+    <option value="local" data-i18n>本机系统发音（离线）</option>
   </select>
 
   <div class="meta">
-    语言：<b id="langPair">英文 → 中文</b><br />
-    模型：<b id="model">未设置</b><br />
-    接口：<span id="endpoint">-</span><br />
-    <a href="#" id="openOptions">打开设置</a>
+    <span data-i18n>语言：</span><b id="langPair">英文 → 中文</b><br />
+    <span data-i18n>模型：</span><b id="model">未设置</b><br />
+    <span data-i18n>接口：</span><span id="endpoint">-</span><br />
+    <a href="#" id="openOptions" data-i18n>打开设置</a>
   </div>
 
+  <script src="i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

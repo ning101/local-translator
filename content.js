@@ -34,6 +34,8 @@
     targetLang: "中文",
     concurrency: 0,
     hoverExplain: false,
+    hoverSpeak: false,
+    uiLang: "auto",
     voiceId: "edge",
     edgeVoice: "en-US-JennyNeural",
     edgeVoiceUK: "",
@@ -48,6 +50,233 @@
     ttsVoiceUK: "",
     ttsVoiceLangs: {}
   };
+
+  // 与 options.js / background.js 保持一致的语言目录：
+  // [key, 规范名称, 发音标签, 文字系统, 别名]
+  const LANGS = [
+    ["zh", "中文", "zh-CN", "han", "chinese,zh,zh-cn,zh-hans,mandarin,简体中文,简体,汉语,漢語,普通话"],
+    ["zh-TW", "繁体中文", "zh-TW", "han", "zh-tw,zh-hant,traditionalchinese,繁體中文,繁体,繁體"],
+    ["en", "英文", "en-US", "latin", "english,en,en-us,en-gb,英语,英語"],
+    ["ja", "日文", "ja-JP", "kana", "japanese,ja,日语,日本語"],
+    ["ko", "韩文", "ko-KR", "hangul", "korean,ko,韩语,한국어"],
+    ["fr", "法语", "fr-FR", "latin", "french,fr,法文"],
+    ["de", "德语", "de-DE", "latin", "german,de,德文"],
+    ["es", "西班牙语", "es-ES", "latin", "spanish,es,西语,西班牙文"],
+    ["pt", "葡萄牙语", "pt-PT", "latin", "portuguese,pt,葡语,葡萄牙文"],
+    ["it", "意大利语", "it-IT", "latin", "italian,it,意语,意大利文"],
+    ["ru", "俄语", "ru-RU", "cyrillic", "russian,ru,俄文"],
+    ["ar", "阿拉伯语", "ar-SA", "arabic", "arabic,ar,阿语,阿拉伯文"],
+    ["hi", "印地语", "hi-IN", "devanagari", "hindi,hi,印地文"],
+    ["th", "泰语", "th-TH", "thai", "thai,th,泰文"],
+    ["vi", "越南语", "vi-VN", "latin", "vietnamese,vi,越语,越南文"],
+    ["id", "印尼语", "id-ID", "latin", "indonesian,id,印度尼西亚语,印尼文"],
+    ["ms", "马来语", "ms-MY", "latin", "malay,ms,马来文"],
+    ["nl", "荷兰语", "nl-NL", "latin", "dutch,nl,荷兰文"],
+    ["pl", "波兰语", "pl-PL", "latin", "polish,pl,波兰文"],
+    ["tr", "土耳其语", "tr-TR", "latin", "turkish,tr,土耳其文"],
+    ["uk", "乌克兰语", "uk-UA", "cyrillic", "ukrainian,uk,乌克兰文"],
+    ["cs", "捷克语", "cs-CZ", "latin", "czech,cs,捷克文"],
+    ["sv", "瑞典语", "sv-SE", "latin", "swedish,sv,瑞典文"],
+    ["da", "丹麦语", "da-DK", "latin", "danish,da,丹麦文"],
+    ["nb", "挪威语", "nb-NO", "latin", "norwegian,nb,no,挪威文"],
+    ["fi", "芬兰语", "fi-FI", "latin", "finnish,fi,芬兰文"],
+    ["el", "希腊语", "el-GR", "greek", "greek,el,希腊文"],
+    ["he", "希伯来语", "he-IL", "hebrew", "hebrew,he,iw,希伯来文"],
+    ["fa", "波斯语", "fa-IR", "arabic", "persian,farsi,fa,波斯文"],
+    ["ro", "罗马尼亚语", "ro-RO", "latin", "romanian,ro,罗马尼亚文"],
+    ["hu", "匈牙利语", "hu-HU", "latin", "hungarian,hu,匈牙利文"],
+    ["ca", "加泰罗尼亚语", "ca-ES", "latin", "catalan,ca,加泰罗尼亚文"],
+    ["ta", "泰米尔语", "ta-IN", "tamil", "tamil,ta,泰米尔文"],
+    ["bn", "孟加拉语", "bn-BD", "bengali", "bengali,bangla,bn,孟加拉文"],
+    ["ur", "乌尔都语", "ur-PK", "arabic", "urdu,ur,乌尔都文"],
+    ["fil", "菲律宾语", "fil-PH", "latin", "filipino,tagalog,fil,tl,他加禄语,菲律宾文"]
+  ];
+
+  const LANG_BY_KEY = new Map();
+  const LANG_BY_ALIAS = new Map();
+  const LANG_TAGS = {};
+  for (const d of LANGS) {
+    const def = { key: d[0], name: d[1], tag: d[2], script: d[3] };
+    LANG_BY_KEY.set(def.key, def);
+    LANG_BY_KEY.set(def.name.toLowerCase(), def);
+    LANG_BY_KEY.set(def.tag.toLowerCase(), def);
+    LANG_TAGS[def.key] = def.tag;
+    for (const a of String(d[4] || "").split(",")) {
+      const k = a.trim().toLowerCase().replace(/\s+/g, "");
+      if (k) LANG_BY_ALIAS.set(k, def);
+    }
+  }
+
+  function langDefOf(lang) {
+    const raw = String(lang || "").trim();
+    if (!raw) return null;
+    const key = raw.toLowerCase().replace(/\s+/g, "");
+    return LANG_BY_ALIAS.get(key) || LANG_BY_KEY.get(key) || null;
+  }
+
+  // Edge 各语言的默认神经音色：用户没在设置页选该语言音色时使用，
+  // 避免拿英语音色去读日语/俄语。
+  const EDGE_DEFAULT = {
+    zh: "zh-CN-XiaoxiaoNeural",
+    "zh-TW": "zh-TW-HsiaoChenNeural",
+    en: "en-US-JennyNeural",
+    ja: "ja-JP-NanamiNeural",
+    ko: "ko-KR-SunHiNeural",
+    fr: "fr-FR-DeniseNeural",
+    de: "de-DE-KatjaNeural",
+    es: "es-ES-ElviraNeural",
+    pt: "pt-PT-RaquelNeural",
+    it: "it-IT-ElsaNeural",
+    ru: "ru-RU-SvetlanaNeural",
+    ar: "ar-SA-ZariyahNeural",
+    hi: "hi-IN-SwaraNeural",
+    th: "th-TH-PremwadeeNeural",
+    vi: "vi-VN-HoaiMyNeural",
+    id: "id-ID-GadisNeural",
+    ms: "ms-MY-YasminNeural",
+    nl: "nl-NL-ColetteNeural",
+    pl: "pl-PL-ZofiaNeural",
+    tr: "tr-TR-EmelNeural",
+    uk: "uk-UA-PolinaNeural",
+    cs: "cs-CZ-VlastaNeural",
+    sv: "sv-SE-SofieNeural",
+    da: "da-DK-ChristelNeural",
+    nb: "nb-NO-IselinNeural",
+    fi: "fi-FI-SelmaNeural",
+    el: "el-GR-AthinaNeural",
+    he: "he-IL-HilaNeural",
+    fa: "fa-IR-DilaraNeural",
+    ro: "ro-RO-AlinaNeural",
+    hu: "hu-HU-NoemiNeural",
+    ca: "ca-ES-AlbaNeural",
+    ta: "ta-IN-PallaviNeural",
+    bn: "bn-BD-NabanitaNeural",
+    ur: "ur-PK-AsadNeural",
+    fil: "fil-PH-BlessicaNeural"
+  };
+
+  const SCRIPT_RE = {
+    han: /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g,
+    kana: /[\u3040-\u30ff\u31f0-\u31ff]/g,
+    hangul: /[\uac00-\ud7af\u1100-\u11ff]/g,
+    latin: /[A-Za-z\u00c0-\u024f\u1e00-\u1eff]/g,
+    cyrillic: /[\u0400-\u04ff\u0500-\u052f]/g,
+    arabic: /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/g,
+    devanagari: /[\u0900-\u097f]/g,
+    thai: /[\u0e00-\u0e7f]/g,
+    hebrew: /[\u0590-\u05ff]/g,
+    greek: /[\u0370-\u03ff\u1f00-\u1fff]/g,
+    bengali: /[\u0980-\u09ff]/g,
+    tamil: /[\u0b80-\u0bff]/g
+  };
+  const SCRIPT_ORDER = ["kana", "hangul", "han", "cyrillic", "arabic", "hebrew",
+    "greek", "devanagari", "thai", "bengali", "tamil", "latin"];
+  const KEY_BY_SCRIPT = {
+    han: "zh", kana: "ja", hangul: "ko", latin: "en", cyrillic: "ru",
+    arabic: "ar", devanagari: "hi", thai: "th", hebrew: "he", greek: "el",
+    bengali: "bn", tamil: "ta"
+  };
+
+  function countScript(text, script) {
+    const re = SCRIPT_RE[script];
+    if (!re) return 0;
+    re.lastIndex = 0;
+    return (String(text || "").match(re) || []).length;
+  }
+
+  function detectScript(text) {
+    let best = "";
+    let max = 0;
+    for (const s of SCRIPT_ORDER) {
+      const n = countScript(text, s);
+      if (n > max) { max = n; best = s; }
+    }
+    return max ? best : "";
+  }
+
+  // 判断文本是否属于某种文字系统；中文与日文共用汉字，用假名/谚文区分
+  function matchesScript(text, script) {
+    if (!script) return false;
+    if (script === "kana") return countScript(text, "kana") > 0;
+    if (script === "han") {
+      return countScript(text, "han") > 0 && countScript(text, "kana") === 0 &&
+        countScript(text, "hangul") === 0;
+    }
+    return countScript(text, script) > 0;
+  }
+
+  function scriptOfKey(key) {
+    const def = LANG_BY_KEY.get(String(key || ""));
+    return def ? def.script : "";
+  }
+
+  // 当前原文应当用哪种语言发音：源语言明确时优先源语言，自动检测时按文字系统推断。
+  // langOverride 用于解析面板里的文字（那里是目标语言，而不是页面源语言）。
+  function speechTagFor(text, langOverride) {
+    const det = detectScript(text);
+    if (langOverride) {
+      const key = (langDefOf(langOverride) || {}).key || "";
+      const script = scriptOfKey(key);
+      if (key && script) {
+        // 面板正文是目标语言；引用的其他文字（如中文解析里的英文单词）跟着实际文字走
+        const same = script === "kana"
+          ? (det === "kana" || det === "han" || !det)
+          : (det === script || !det);
+        if (same) return LANG_TAGS[key] || "en-US";
+        return LANG_TAGS[KEY_BY_SCRIPT[det] || "en"] || "en-US";
+      }
+    }
+    const srcKey = (langDefOf(cfg.sourceLang) || {}).key || "";
+    if (srcKey) {
+      const s = scriptOfKey(srcKey);
+      if (!s || matchesScript(text, s)) return LANG_TAGS[srcKey] || "en-US";
+      // 源语言是拉丁文字、但这段文字明显是中文/俄文等：按实际文字发音
+      if (s === "latin" && det && det !== "latin") {
+        return LANG_TAGS[KEY_BY_SCRIPT[det] || "en"] || "en-US";
+      }
+    }
+    const key = (srcKey && scriptOfKey(srcKey) === det) ? srcKey : (KEY_BY_SCRIPT[det] || "en");
+    return LANG_TAGS[key] || "en-US";
+  }
+
+  function shortLangName(key) {
+    const def = LANG_BY_KEY.get(key);
+    if (!def) return ltT("发音按钮");
+    return ltLangShort(def.name);
+  }
+
+  // 按实际文字推断出发音语言名，用于让词卡/解析 prompt 说对「什么语言的单词」
+  function speechLangName(text, langOverride) {
+    const def = LANG_BY_KEY.get(speechKeyOf(speechTagFor(text, langOverride)));
+    return def ? def.name : (langOverride || cfg.sourceLang || "");
+  }
+
+  // 发音按钮：英语分英音/美音，其他语言一个按钮
+  function pronChoices(text, langOverride) {
+    const tag = speechTagFor(text, langOverride);
+    const key = speechKeyOf(tag) || "en";
+    if (key === "en") {
+      return [
+        { label: ltT("英音"), short: ltT("英"), tag: "en-GB", kind: "uk" },
+        { label: ltT("美音"), short: ltT("美"), tag: "en-US", kind: "us" }
+      ];
+    }
+    const def = LANG_BY_KEY.get(key);
+    return [{
+      label: def ? def.name : ltT("发音按钮"),
+      short: shortLangName(key),
+      tag: LANG_TAGS[key] || tag,
+      kind: "lang"
+    }];
+  }
+
+  // 发音按钮的悬浮提示：{name} · {voice}
+  function pronTitle(p, voiceName) {
+    const label = p.kind === "uk" ? ltT("英式发音")
+      : p.kind === "us" ? ltT("美式发音")
+        : ltT("{name}发音", { name: ltLangLabel(p.label) });
+    return label + " · " + voiceName;
+  }
 
   let displayMode = "dual";
   let selBtn = null;
@@ -72,10 +301,10 @@
   function humanize(raw) {
     const msg = String(raw || "");
     if (/context invalidated/i.test(msg)) {
-      return "扩展刚重新加载过，这个页面还在用旧脚本。按 Ctrl+R / ⌘R 刷新页面后重试。";
+      return ltT("扩展刚重新加载过，这个页面还在用旧脚本。按 Ctrl+R / ⌘R 刷新页面后重试。");
     }
     if (/Receiving end does not exist|message port closed|Could not establish connection/i.test(msg)) {
-      return "扩展后台未响应。可到 chrome://extensions 点该扩展的「重新加载」，再刷新本页。";
+      return ltT("扩展后台未响应。可到 chrome://extensions 点该扩展的「重新加载」，再刷新本页。");
     }
     return msg;
   }
@@ -171,12 +400,14 @@
       const onRetry = typeof ex.onRetry === "function" ? ex.onRetry : null;
       const wireExtra = Object.assign({}, ex);
       delete wireExtra.onRetry;
+      const srcLang = ex.sourceLang || cfg.sourceLang;
+      wireExtra.sourceLang = srcLang;
 
       const fallbackMsg = kind === "ask"
         ? { type: "ask", original: ex.original, lastReply: ex.lastReply, question: text, lang: cfg.targetLang, history: ex.history }
         : kind === "chat"
-          ? { type: "assistant", question: text, lang: cfg.targetLang, sourceLang: cfg.sourceLang, history: ex.history, page: ex.page, style: ex.style }
-          : { type: kind, text, lang: cfg.targetLang, sourceLang: cfg.sourceLang };
+          ? { type: "assistant", question: text, lang: cfg.targetLang, sourceLang: srcLang, history: ex.history, page: ex.page, style: ex.style }
+          : { type: kind, text, lang: cfg.targetLang, sourceLang: srcLang };
       const fallback = () => {
         if (settled) return;
         settled = true;
@@ -218,7 +449,7 @@
       });
 
       try {
-        port.postMessage(Object.assign({ kind, text, lang: cfg.targetLang, sourceLang: cfg.sourceLang }, wireExtra));
+        port.postMessage(Object.assign({ kind, text, lang: cfg.targetLang, sourceLang: srcLang }, wireExtra));
       } catch (e) {
         fallback();
       }
@@ -230,6 +461,7 @@
     if (res.settings) {
       cfg = Object.assign({}, cfg, res.settings);
       cfgLoaded = true;
+      ltSetLang(cfg.uiLang);
     }
   }
 
@@ -267,6 +499,11 @@
         }
         cfg = Object.assign({}, cfg, next);
         cfgLoaded = true;
+        if (String(next.uiLang || "") !== String(prev.uiLang || "")) {
+          // 界面语言变了：后续新建的卡片与面板用新语言，已打开的界面重新贴标签
+          ltSetLang(next.uiLang);
+          relabelUi();
+        }
 
         if (next.mode && normalizeMode(next.mode) !== displayMode &&
           document.querySelector(".lt-tr")) {
@@ -276,7 +513,7 @@
         syncHoverBinding();
 
         const vt = panel && panel.querySelector(".lt-voice-btn .lt-vt");
-        if (vt) vt.textContent = voiceOf(curVoiceId()).name;
+        if (vt) vt.textContent = voiceName(curVoiceId());
         if (next.voiceId === "api" && curView && curView.original) {
           prefetchSpeech(curView.original);
         }
@@ -446,31 +683,30 @@
   }
 
   function sourceMinLen() {
-    const src = String(cfg.sourceLang || "英文").trim();
-    if (/^(中文|简体中文|繁体中文|日文|日语|韩文|韩语)$/.test(src)) return 4;
-    if (/^(俄语|俄文|阿拉伯语|阿语|自动检测)$/.test(src)) return 6;
-    return 12;
+    const def = langDefOf(cfg.sourceLang);
+    if (!def) return 6;
+    if (def.key === "zh" || def.key === "zh-TW" || def.key === "ja" || def.key === "ko") return 4;
+    if (def.script === "latin") return 12;
+    return 6;
   }
 
   function matchesSourceLang(t) {
     const text = String(t || "").trim();
-    const minLen = sourceMinLen();
-    if (text.length < minLen) return false;
-    const src = String(cfg.sourceLang || "英文").trim();
-    const tgt = String(cfg.targetLang || "中文").trim();
-    if (src === "英文" || src === "英语") return /[A-Za-z]{2,}/.test(text);
-    if (src === "中文" || src === "简体中文" || src === "繁体中文") return /[\u3400-\u4dbf\u4e00-\u9fff]{2,}/.test(text);
-    if (src === "日文" || src === "日语") return /[\u3040-\u30ff\u4e00-\u9fff]{2,}/.test(text);
-    if (src === "韩文" || src === "韩语") return /[\uac00-\ud7af]{2,}/.test(text);
-    if (src === "俄语" || src === "俄文") return /[\u0400-\u04ff]{2,}/.test(text);
-    if (src === "阿拉伯语" || src === "阿语") return /[\u0600-\u06ff]{2,}/.test(text);
-    if (!/\p{L}{2,}/u.test(text)) return false;
-    if (src === "自动检测") {
-      if (/^(中文|简体中文|繁体中文)$/.test(tgt) &&
-          !/[A-Za-z\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff]{2,}/.test(text) &&
-          /[\u3400-\u4dbf\u4e00-\u9fff]/.test(text)) return false;
-      if (tgt === "英文" &&
-          !/[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u00c0-\u024f]/.test(text)) return false;
+    if (text.length < sourceMinLen()) return false;
+    if (!/\p{L}/u.test(text)) return false;
+    const src = langDefOf(cfg.sourceLang);
+    const tgt = langDefOf(cfg.targetLang);
+    if (src) {
+      const sScript = src.script;
+      if (sScript && !matchesScript(text, sScript)) return false;
+      return true;
+    }
+    // 自动检测：跳过已经是目标语言的段落，避免把译文再翻一遍。
+    // 拉丁字母无法可靠区分英/法/德等语言，只对拉丁目标里的英文做跳过。
+    if (tgt) {
+      if (tgt.script && tgt.script !== "latin" && matchesScript(text, tgt.script)) return false;
+      if (tgt.key === "en" && detectScript(text) === "latin" &&
+          !/[\u00c0-\u024f\u1e00-\u1eff]/.test(text)) return false;
     }
     return true;
   }
@@ -699,17 +935,26 @@
     running = false;
     if (pill) pill.style.display = "none";
     reportPageState();
-    if (aborted) { setStatus("已停止（成功 " + ok + " 段）"); return; }
+    if (aborted) { setStatus(ltT("已停止（成功 {ok} 段）", { ok })); return; }
 
-    if (err) { setStatus("翻译中断：" + err + (ok ? "（已译 " + ok + " 段）" : "")); return; }
-    if (!ok) {
-      setStatus(failed
-        ? "翻译没成功（" + failed + " 段都没有结果），可再点一次重试"
-        : "没有需要翻译的内容");
+    if (err) {
+      setStatus(ltT("翻译中断：{err}{done}", {
+        err,
+        done: ok ? ltT("（已译 {ok} 段）", { ok }) : ""
+      }));
       return;
     }
-    setStatus("全部译完：" + ok + " 段" + (failed ? "（" + failed + " 段失败）" : "") +
-      (morePending ? "，还有更多内容，再点一次继续" : ""), 1);
+    if (!ok) {
+      setStatus(failed
+        ? ltT("翻译没成功（{failed} 段都没有结果），可再点一次重试", { failed })
+        : ltT("没有需要翻译的内容"));
+      return;
+    }
+    setStatus(ltT("全部译完：{ok} 段{failed}{more}", {
+      ok,
+      failed: failed ? ltT("（{failed} 段失败）", { failed }) : "",
+      more: morePending ? ltT("，还有更多内容，再点一次继续") : ""
+    }), 1);
   }
 
   async function runTranslate(mode) {
@@ -721,8 +966,8 @@
 
     if (running) {
       setStatus(prog.t
-        ? "正在翻译 " + prog.d + "/" + prog.t + " 段，点状态条可停止"
-        : "正在翻译，稍等一下…", prog.t ? prog.d / prog.t : 0);
+        ? ltT("正在翻译 {done}/{total} 段，点状态条可停止", { done: prog.d, total: prog.t })
+        : ltT("正在翻译，稍等一下…"), prog.t ? prog.d / prog.t : 0);
       return;
     }
     running = true;
@@ -744,10 +989,12 @@
 
       const already = document.querySelectorAll(".lt-tr").length;
       if (already) {
-        setStatus("这页已经全部译完了（" + already + " 段），没有新的段落");
+        setStatus(ltT("这页已经全部译完了（{already} 段），没有新的段落", { already }));
         return;
       }
-      setStatus("没找到符合源语言（" + (cfg.sourceLang || "英文") + "）的可翻译段落，可检查设置中的源语言或改用划词解析");
+      setStatus(ltT("没找到符合源语言（{lang}）的可翻译段落，可检查设置中的源语言或改用划词解析", {
+        lang: ltLangLabel(cfg.sourceLang || "英文")
+      }));
       return;
     }
 
@@ -760,7 +1007,7 @@
     }
     if (!items.length) {
       running = false;
-      setStatus("没有需要翻译的正文段落");
+      setStatus(ltT("没有需要翻译的正文段落"));
       return;
     }
 
@@ -776,7 +1023,7 @@
       statusRaf = requestAnimationFrame(() => {
         statusRaf = 0;
         if (!running || aborted) return;
-        setStatus("翻译中 " + done + "/" + total + "（点此停止）", total ? done / total : 0);
+        setStatus(ltT("翻译中 {done}/{total}（点此停止）", { done, total }), total ? done / total : 0);
       });
     };
 
@@ -1020,7 +1267,7 @@
     };
     abortHooks.add(onAbort);
 
-    setStatus("开始翻译：" + total + " 段（点此停止）");
+    setStatus(ltT("开始翻译：{total} 段（点此停止）", { total }));
     try {
       await translate(items, 0);
 
@@ -1031,7 +1278,7 @@
           bad.delete(it.el);
           memo.delete(it.text);
         }
-        setStatus("补译 " + again.length + " 段…", 1);
+        setStatus(ltT("补译 {n} 段…", { n: again.length }), 1);
         await translate(again, Math.max(240, Math.min(1800, Math.floor(chunkChars / 2))));
       }
     } finally {
@@ -1178,13 +1425,16 @@
     tmp.querySelectorAll(".lt-player").forEach((n) => n.remove());
     return {
       title: title.textContent,
+      // 标题的中文 key：切界面语言后「返回」要按新语言显示，不能还原旧语言的文本
+      titleKey: panel.dataset.ltTitle || "",
       sub: sub.textContent,
       html: tmp.innerHTML,
       scrollTop: body.scrollTop,
       view: {
         original: curView.original,
         reply: curView.reply,
-        history: (curView.history || []).slice()
+        history: (curView.history || []).slice(),
+        lang: curView.lang
       },
       askVisible: ask.style.display !== "none"
     };
@@ -1196,15 +1446,117 @@
     for (const b of panel.querySelectorAll(".lt-pron-btn")) {
       const t = b.querySelector(".lt-vt");
       if (t) {
-        t.textContent = v.name;
-        b.title = "发音音色：" + v.name + "（点击切换）";
+        t.textContent = voiceName(v.id);
+        b.title = ltT("发音音色：{name}（点击切换）", { name: voiceName(v.id) });
         continue;
       }
       const label = b.textContent.trim();
-      if (label === "英音" || label === "美音") {
-        b.title = (label === "英音" ? "英式发音 · " : "美式发音 · ") + v.name;
+      if (b.dataset.lang) {
+        b.title = (label === ltT("英音") ? ltT("英式发音")
+          : label === ltT("美音") ? ltT("美式发音") : ltT("{name}发音", { name: ltLangLabel(label) })) +
+          " · " + voiceName(v.id);
       }
     }
+  }
+
+  // 界面语言变了：把页内已经打开的面板 / 助手 / 词卡按新语言重新贴标签，
+  // 让设置页改完语言后网页里的 UI 立刻跟着换，不用关掉重开
+  function relabelUi() {
+    if (panel) {
+      const back = panel.querySelector(".lt-back");
+      if (back) {
+        back.title = ltT("返回上一个解析");
+        back.textContent = ltT("返回");
+      }
+      const copy = panel.querySelector(".lt-copy");
+      if (copy) {
+        copy.title = ltT("复制全部内容");
+        copy.textContent = ltT("复制");
+      }
+      const close = panel.querySelector(".lt-close");
+      if (close) {
+        close.title = ltT("关闭（Esc）");
+        close.textContent = ltT("关闭");
+      }
+      const askInput = panel.querySelector(".lt-ask input");
+      if (askInput) askInput.placeholder = ltT("就这段解析继续提问…");
+      const askBtn = panel.querySelector(".lt-ask-btn");
+      if (askBtn && !askBtn.disabled) askBtn.textContent = ltT("提问");
+      const titleKey = panel.dataset.ltTitle;
+      if (titleKey) {
+        const titleEl = panel.querySelector(".lt-title");
+        if (titleEl) titleEl.textContent = ltT(titleKey);
+      }
+      const srcLabel = panel.querySelector(".lt-src-label");
+      if (srcLabel) srcLabel.textContent = ltT("原文");
+      // 发音按钮的标签（英音 / 美音 / 语言名）随语言变，整排重画一次
+      const pronWrap = panel.querySelector(".lt-pron");
+      const original = (curView && curView.original) || "";
+      if (pronWrap && original) {
+        const fresh = buildPron(original);
+        if (fresh) pronWrap.replaceWith(fresh);
+      }
+      refreshPronLabels();
+    }
+
+    if (chatEl) {
+      const title = chatEl.querySelector(".lt-title");
+      if (title) title.textContent = ltT("翻译助手");
+      const clear = chatEl.querySelector(".lt-chat-clear");
+      if (clear) {
+        clear.title = ltT("清空对话");
+        clear.textContent = ltT("清空");
+      }
+      const close = chatEl.querySelector(".lt-chat-close");
+      if (close) {
+        close.title = ltT("关闭（Esc）");
+        close.textContent = ltT("关闭");
+      }
+      const grip = chatEl.querySelector(".lt-chat-grip");
+      if (grip) grip.title = ltT("拖动调整输入框高度");
+      const input = chatEl.querySelector(".lt-chat-input textarea");
+      if (input) input.placeholder = ltT("输入要翻译的内容…（Enter 发送，Shift+Enter 换行）");
+      const style = chatEl.querySelector(".lt-chat-style");
+      if (style) {
+        style.title = ltT("翻译风格");
+        const names = { natural: "自然流畅", formal: "正式书面", casual: "口语日常" };
+        for (const opt of style.options) {
+          const zh = names[opt.value];
+          if (zh) opt.textContent = ltT(zh);
+        }
+      }
+      const send = chatEl.querySelector(".lt-chat-send");
+      if (send) send.textContent = ltT("发送");
+      const welcome = chatEl.querySelector(".lt-chat-welcome");
+      if (welcome) welcome.textContent = chatWelcomeText();
+    }
+
+    if (miniEl) {
+      const open = miniEl.querySelector(".lt-mini-open");
+      if (open) {
+        open.textContent = ltT("完整解析");
+        open.title = ltT("在解析面板里打开「{word}」的完整解析", { word: miniWord });
+      }
+      const tag = miniEl.querySelector(".lt-mini-hook-tag");
+      if (tag) tag.textContent = ltT("记");
+      // 加载中 / 失败提示也是界面文案，切语言时一并换掉
+      const loading = miniEl.querySelector(".lt-mini-loading");
+      if (loading) loading.textContent = ltT("查询中…");
+      const err = miniEl.querySelector(".lt-mini-err");
+      if (err) {
+        const raw = err.dataset.ltErr || "";
+        err.textContent = raw
+          ? ltT("查询失败：{err}", { err: raw })
+          : ltT("没查到释义");
+      }
+      // 发音按钮整排重画（英/美/语言简称与提示都随语言变）
+      const oldPron = miniEl.querySelector(".lt-mini-pron");
+      if (oldPron && miniWord) {
+        oldPron.replaceWith(buildMiniPron(miniWord, miniLangSrc));
+      }
+    }
+
+    if (selBtn) selBtn.title = ltT("用本地模型解析（点击）");
   }
 
   function goBack() {
@@ -1218,10 +1570,17 @@
     const askBtn = panel.querySelector(".lt-ask-btn");
     if (!body || !title || !sub || !ask || !input || !askBtn) return;
     body.innerHTML = snap.html;
-    title.textContent = snap.title;
+    // 有中文 key 就按当前界面语言重算标题（切过语言后返回不会退回旧语言）
+    if (snap.titleKey) {
+      title.textContent = ltT(snap.titleKey);
+      panel.dataset.ltTitle = snap.titleKey;
+    } else {
+      title.textContent = snap.title;
+    }
     sub.textContent = snap.sub;
     ask.style.display = snap.askVisible ? "" : "none";
     curView = snap.view;
+    lastLang = curView.lang || lastLang;
     prefetchSpeech(curView.original);
     input.disabled = false;
     input.value = "";
@@ -1243,7 +1602,7 @@
 
     askBtn.disabled = true;
     const label = askBtn.textContent;
-    askBtn.textContent = "提问中…";
+    askBtn.textContent = ltT("提问中…");
 
     const body = panel.querySelector(".lt-explain-body");
 
@@ -1251,9 +1610,9 @@
     ans.className = "lt-answer";
     ans.innerHTML = '<div class="lt-answer-q"></div><div class="lt-md"></div>';
     body.appendChild(ans);
-    ans.querySelector(".lt-answer-q").textContent = "问：" + q;
+    ans.querySelector(".lt-answer-q").textContent = ltT("问：{q}", { q });
     const ansMd = ans.querySelector(".lt-md");
-    ansMd.textContent = "请求模型中…";
+    ansMd.textContent = ltT("请求模型中…");
     try { ans.scrollIntoView({ block: "nearest" }); } catch (e) {  }
 
     let lastDraw = 0;
@@ -1275,15 +1634,15 @@
     askBtn.disabled = false;
     askBtn.textContent = label;
     if (res.error) {
-      ansMd.textContent = "出错：" + res.error;
+      ansMd.textContent = ltT("出错：{err}", { err: res.error });
     } else if (String(res.text || "").trim()) {
       ansMd.innerHTML = mdToHtml(res.text);
-      if (res.truncated) appendNote(ans, "回答达到长度上限，可能不完整；可在设置中调大 max_tokens。");
+      if (res.truncated) appendNote(ans, ltT("回答达到长度上限，可能不完整；可在设置中调大 max_tokens。"));
       curView.history = curView.history || [];
       curView.history.push({ q, a: res.text || "" });
       if (curView.history.length > 8) curView.history.shift();
     } else if (!streamed) {
-      ansMd.textContent = "（模型返回为空）";
+      ansMd.textContent = ltT("（模型返回为空）");
     }
     askInput.value = "";
     rearmHover(150);
@@ -1410,30 +1769,31 @@
     });
   }
 
-  function showPanel(title) {
+  function showPanel(titleKey) {
 
     const reuse = !!panel;
     destroyPanel();
     curView = null;
     panel = document.createElement("div");
     panel.className = "lt-explain" + (reuse ? " no-anim" : "");
+    panel.dataset.ltTitle = titleKey;
     panel.innerHTML =
       '<div class="lt-explain-head">' +
         '<div class="lt-head-l">' +
-          '<button class="lt-back" title="返回上一个解析">返回</button>' +
+          '<button class="lt-back" title="' + ltT("返回上一个解析") + '">' + ltT("返回") + '</button>' +
           '<span class="lt-title"></span><span class="lt-sub"></span>' +
         '</div>' +
         '<span class="lt-tools">' +
-          '<button class="lt-copy" title="复制全部内容">复制</button>' +
-          '<button class="lt-close" title="关闭（Esc）">关闭</button>' +
+          '<button class="lt-copy" title="' + ltT("复制全部内容") + '">' + ltT("复制") + '</button>' +
+          '<button class="lt-close" title="' + ltT("关闭（Esc）") + '">' + ltT("关闭") + '</button>' +
         '</span>' +
       '</div>' +
       '<div class="lt-explain-body"></div>' +
       '<div class="lt-ask">' +
-        '<input type="text" placeholder="就这段解析继续提问…" />' +
-        '<button class="lt-ask-btn">提问</button>' +
+        '<input type="text" placeholder="' + ltT("就这段解析继续提问…") + '" />' +
+        '<button class="lt-ask-btn">' + ltT("提问") + '</button>' +
       '</div>';
-    panel.querySelector(".lt-title").textContent = title;
+    panel.querySelector(".lt-title").textContent = ltT(titleKey);
     panel.querySelector(".lt-back").onclick = goBack;
     panel.querySelector(".lt-close").onclick = closePanel;
     panel.querySelector(".lt-ask-btn").onclick = askQuestion;
@@ -1446,9 +1806,9 @@
       if (!bodyEl) return;
       const txt = bodyEl.textContent;
       navigator.clipboard.writeText(txt).then(() => {
-        if (panel && copyBtn.isConnected) copyBtn.textContent = "已复制";
+        if (panel && copyBtn.isConnected) copyBtn.textContent = ltT("已复制");
         setTimeout(() => {
-          if (panel && copyBtn.isConnected) copyBtn.textContent = "复制";
+          if (panel && copyBtn.isConnected) copyBtn.textContent = ltT("复制");
         }, 1200);
       }).catch(() => {});
     };
@@ -1466,12 +1826,15 @@
       if (td) {
         const table = td.closest(".lt-md-table");
         const ths = table ? Array.from(table.querySelectorAll("thead th")).map((h) => h.textContent.trim()) : [];
-        const idx = ths.indexOf("英文");
+        const srcDef = langDefOf(cfg.sourceLang);
+        const srcName = srcDef ? srcDef.name : "";
+        const idx = ths.findIndex((h) => (srcName && (h === srcName || h.includes(srcName))) ||
+          /原文|original|source/i.test(h));
         if (idx >= 0 && td.cellIndex === idx) {
-          const en = td.textContent.trim();
-          if (en && /[A-Za-z]{2}/.test(en)) {
+          const text = td.textContent.trim();
+          if (text && /\p{L}/u.test(text)) {
             e.preventDefault();
-            speak(en, "en-US", null, null);
+            speak(text, speechTagFor(text), null, null);
           }
         }
         return;
@@ -1549,9 +1912,27 @@
     return bubble;
   }
 
+  function chatWelcomeText() {
+    const srcDef = langDefOf(cfg.sourceLang);
+    const src = srcDef ? srcDef.name : "自动检测";
+    const tgtDef = langDefOf(cfg.targetLang);
+    const tgt = tgtDef ? tgtDef.name : "中文";
+    const rev = (src !== "自动检测" && src !== tgt)
+      ? src
+      : (tgt === "中文" || tgt === "繁体中文" ? "英文" : "中文");
+    const pair = src === "自动检测"
+      ? ltT("自动识别 → {tgt}", { tgt: ltLangLabel(tgt) })
+      : ltLangLabel(src) + " → " + ltLangLabel(tgt);
+    return ltT("你好，我是翻译助手。发来的内容默认直接翻译，按内容给几个版本，每个版本一句简短说明（当前 {pair}；{tgt}内容译回{rev}）；要解释或问答请先说「不要翻译」。左下角可选翻译风格。", {
+      pair,
+      tgt: ltLangLabel(tgt),
+      rev: ltLangLabel(rev)
+    });
+  }
+
   function chatWelcome() {
     addChatMsg("bot",
-      '<div class="lt-chat-welcome">你好，我是翻译助手。发来的内容默认直接翻译，按内容给几个版本，每个版本一句简短说明（中文→英文，英文等其它语言→中文）；要解释或问答请先说「不要翻译」。左下角可选翻译风格。</div>',
+      '<div class="lt-chat-welcome">' + chatWelcomeText() + '</div>',
       true);
   }
 
@@ -1668,7 +2049,7 @@
     input.value = "";
 
     addChatMsg("user", q, false);
-    const bubble = addChatMsg("bot", '<span class="lt-chat-thinking">思考中…</span>', true);
+    const bubble = addChatMsg("bot", '<span class="lt-chat-thinking">' + ltT("思考中…") + '</span>', true);
 
     const seq = ++chatSeq;
     const history = chatHistory.slice();
@@ -1691,7 +2072,7 @@
     btn.disabled = false;
 
     if (res.error) {
-      bubble.textContent = "出错：" + humanize(res.error);
+      bubble.textContent = ltT("出错：{err}", { err: humanize(res.error) });
     } else {
       const text = String(res.text || "");
       if (text.trim()) {
@@ -1699,13 +2080,13 @@
         if (res.truncated) {
           const note = document.createElement("div");
           note.className = "lt-note";
-          note.textContent = "回答达到长度上限，可能不完整；可在设置中调大 max_tokens。";
+          note.textContent = ltT("回答达到长度上限，可能不完整；可在设置中调大 max_tokens。");
           bubble.appendChild(note);
         }
         chatHistory.push({ q, a: text });
         if (chatHistory.length > 8) chatHistory.shift();
       } else if (!streamed) {
-        bubble.textContent = "（模型返回为空）";
+        bubble.textContent = ltT("（模型返回为空）");
       }
     }
     scrollChat();
@@ -1724,32 +2105,32 @@
     chatEl.innerHTML =
       '<div class="lt-explain-head">' +
         '<div class="lt-head-l">' +
-          '<span class="lt-title">翻译助手</span>' +
+          '<span class="lt-title">' + ltT("翻译助手") + '</span>' +
           '<span class="lt-sub"></span>' +
         '</div>' +
         '<span class="lt-tools">' +
-          '<button class="lt-chat-clear" title="清空对话">清空</button>' +
-          '<button class="lt-chat-close" title="关闭（Esc）">关闭</button>' +
+          '<button class="lt-chat-clear" title="' + ltT("清空对话") + '">' + ltT("清空") + '</button>' +
+          '<button class="lt-chat-close" title="' + ltT("关闭（Esc）") + '">' + ltT("关闭") + '</button>' +
         '</span>' +
       '</div>' +
       '<div class="lt-chat-body"></div>' +
       '<div class="lt-chat-input">' +
-        '<div class="lt-chat-grip" title="拖动调整输入框高度"></div>' +
+        '<div class="lt-chat-grip" title="' + ltT("拖动调整输入框高度") + '"></div>' +
         '<div class="lt-chat-box">' +
-          '<textarea rows="3" placeholder="输入要翻译的内容…（Enter 发送，Shift+Enter 换行）"></textarea>' +
+          '<textarea rows="3" placeholder="' + ltT("输入要翻译的内容…（Enter 发送，Shift+Enter 换行）") + '"></textarea>' +
           '<div class="lt-chat-bar">' +
-            '<select class="lt-chat-style" title="翻译风格">' +
-              '<option value="natural">自然流畅</option>' +
-              '<option value="formal">正式书面</option>' +
-              '<option value="casual">口语日常</option>' +
+            '<select class="lt-chat-style" title="' + ltT("翻译风格") + '">' +
+              '<option value="natural">' + ltT("自然流畅") + '</option>' +
+              '<option value="formal">' + ltT("正式书面") + '</option>' +
+              '<option value="casual">' + ltT("口语日常") + '</option>' +
             '</select>' +
-            '<button class="lt-chat-send">发送</button>' +
+            '<button class="lt-chat-send">' + ltT("发送") + '</button>' +
           '</div>' +
         '</div>' +
       '</div>';
 
     const sub = chatEl.querySelector(".lt-sub");
-    sub.textContent = location.host || "当前页面";
+    sub.textContent = location.host || ltT("当前页面");
     sub.title = location.href;
 
     chatEl.querySelector(".lt-chat-close").onclick = destroyChat;
@@ -1961,7 +2342,7 @@
     body.innerHTML =
       '<div class="lt-loading">' +
         '<span class="lt-dot"></span><span class="lt-dot"></span><span class="lt-dot"></span>' +
-        '<span class="lt-loading-t">模型解析中</span>' +
+        '<span class="lt-loading-t">' + ltT("模型解析中") + '</span>' +
       '</div>';
   }
 
@@ -1977,12 +2358,12 @@
       const b = document.createElement("button");
       b.type = "button";
       b.className = "lt-retry";
-      b.textContent = "重试";
+      b.textContent = ltT("重试");
       b.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
         b.disabled = true;
-        b.textContent = "重试中…";
+        b.textContent = ltT("重试中…");
         retry();
       });
       err.appendChild(b);
@@ -2027,9 +2408,22 @@
     return sec;
   }
 
+  // 音色来源：名称与说明随界面语言变化
+  function voiceName(id) {
+    if (id === "api") return ltT("接口发音");
+    if (id === "local") return ltT("本机系统发音");
+    return ltT("Edge 发音");
+  }
+
+  function voiceHint(id) {
+    if (id === "api") return ltT("OpenAI 兼容 · /v1/audio/speech");
+    if (id === "local") return ltT("离线 · 使用系统语音");
+    return ltT("神经音色 · 在设置页按发音语言选择");
+  }
+
   const VOICES = [
     { id: "api", name: "接口发音", hint: "OpenAI 兼容 · /v1/audio/speech", api: true },
-    { id: "edge", name: "Edge 发音", hint: "神经音色 · 美音/英音在设置页选择" },
+    { id: "edge", name: "Edge 发音", hint: "神经音色 · 在设置页按发音语言选择" },
     { id: "local", name: "本机系统发音", hint: "离线 · 使用系统语音" }
   ];
 
@@ -2046,6 +2440,8 @@
 
   let audioEl = null;
   let speakSeq = 0;
+  // 单次朗读的字符上限：解析面板的长句只读前这么多，超出时提示一次
+  const SPEAK_MAX = 500;
   let localUtter = null;
   let curPlayer = null;
 
@@ -2202,7 +2598,7 @@
 
   function speakLocal(text, lang) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
-      setStatus("这个浏览器不支持语音朗读，换 Chrome / Edge");
+      setStatus(ltT("这个浏览器不支持语音朗读，换 Chrome / Edge"));
       return;
     }
     const mySeq = speakSeq;
@@ -2213,7 +2609,7 @@
         const wantUK = String(lang || "").toLowerCase() === "en-gb";
         const all = speechSynthesis.getVoices() || [];
         if (!all.length) {
-          setStatus("本机语音不可用：没读到系统音色，请改用接口发音");
+          setStatus(ltT("本机语音不可用：没读到系统音色，请改用接口发音"));
           setPlayIcon(false);
           return false;
         }
@@ -2222,13 +2618,24 @@
         let v;
         if (key && key !== "en") {
           v = localVoiceFor(lang, all);
+          if (!v) {
+            const nm = (LANG_BY_KEY.get(key) || {}).name || key;
+            setStatus(ltT("本机没有「{lange}」音色，建议改用 Edge 或接口发音", { lange: ltLangLabel(nm) }));
+            setPlayIcon(false);
+            return false;
+          }
         } else {
           const usVoice = localVoiceFor("en-US", all);
           const ukVoice = localVoiceFor("en-GB", all);
-          // 英音优先用英音音色，系统确实没有 en-GB 音色时才沿用美音
-          v = wantUK ? (ukVoice || usVoice) : usVoice;
+          // 英音优先用英音音色；系统只有一种英语音色时两边互相兜底
+          v = wantUK ? (ukVoice || usVoice) : (usVoice || ukVoice);
+          if (!v) {
+            setStatus(ltT("本机没有英文音色，建议改用 Edge 或接口发音"));
+            setPlayIcon(false);
+            return false;
+          }
         }
-        const u = new SpeechSynthesisUtterance(String(text).slice(0, 300));
+        const u = new SpeechSynthesisUtterance(String(text).slice(0, SPEAK_MAX));
         u.lang = v ? (v.lang || lang) : lang;
         u.rate = ttsRate();
         u.pitch = 1;
@@ -2236,12 +2643,16 @@
 
         // 保留引用：Chrome 里 utterance 被 GC 会把正在播放的语音截断
         localUtter = u;
-        u.onend = () => { localUtter = null; setPlayIcon(false); };
-        u.onerror = () => { localUtter = null; setPlayIcon(false); };
+        u.onend = () => {
+          if (localUtter === u) { localUtter = null; setPlayIcon(false); }
+        };
+        u.onerror = () => {
+          if (localUtter === u) { localUtter = null; setPlayIcon(false); }
+        };
         speechSynthesis.speak(u);
         return true;
       } catch (e) {
-        setStatus("发音失败：" + (e.message || e));
+        setStatus(ltT("发音失败：{err}", { err: e.message || e }));
         return false;
       }
     };
@@ -2282,6 +2693,157 @@
     }
   }
 
+  // Chrome 下微软会按 UA 拒绝 Edge 朗读。扩展页 / Service Worker 的 WebSocket
+  // 握手改不了 UA，content script 的可以，所以页面内的 Edge TTS 在这里建连接，
+  // 由 background 的 DNR 规则（9102）把 UA 改成 Edge。
+  // 协议与 background.edgeTTS 保持一致，只是音频不再转 base64 来回传。
+  const EDGE_WS_BASE = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
+  const EDGE_TRUSTED_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+
+  function edgeRandomId() {
+    const b = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(b);
+    else for (let i = 0; i < b.length; i++) b[i] = Math.floor(Math.random() * 256);
+    return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  }
+
+  function edgeSsml(text, voice, lang) {
+    const esc = String(text).replace(/[<>&"']/g, (c) => (
+      { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]
+    ));
+    return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" ' +
+      'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="' + lang + '">' +
+      '<voice name="' + voice + '"><prosody rate="default" pitch="default" volume="default">' +
+      esc + "</prosody></voice></speak>";
+  }
+
+  let edgeWs = null;
+  let edgeConnecting = null;
+  const edgePending = new Map();
+
+  function edgeRejectAll(err) {
+    for (const p of edgePending.values()) p.reject(err);
+    edgePending.clear();
+  }
+
+  function edgeDrop() {
+    const ws = edgeWs;
+    edgeWs = null;
+    edgeConnecting = null;
+    if (ws) { try { ws.close(); } catch (e) {  } }
+    edgeRejectAll(new Error(ltT("Edge 连接已断开")));
+  }
+
+  function edgeConnect() {
+    if (edgeWs && edgeWs.readyState === 1) return Promise.resolve(edgeWs);
+    if (edgeConnecting) return edgeConnecting;
+    edgeConnecting = (async () => {
+      const ticket = await send({ type: "edgeTicket" });
+      if (!ticket || ticket.error || !ticket.gec) {
+        throw new Error((ticket && ticket.error) || ltT("取不到 Edge 发音凭据"));
+      }
+      const url = EDGE_WS_BASE + "?TrustedClientToken=" + EDGE_TRUSTED_TOKEN +
+        "&Sec-MS-GEC=" + encodeURIComponent(ticket.gec) +
+        "&Sec-MS-GEC-Version=" + encodeURIComponent(ticket.version || "");
+      const ws = new WebSocket(url);
+      ws.binaryType = "arraybuffer";
+      await new Promise((resolve, reject) => {
+        let settled = false;
+        const fail = (msg) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try { ws.close(); } catch (e) {  }
+          reject(new Error(msg));
+        };
+        const timer = setTimeout(() => fail(ltT("Edge 连接超时")), 9000);
+        ws.onopen = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve();
+        };
+        ws.onerror = () => fail(ltT("Edge 连不上"));
+        ws.onclose = () => fail(ltT("Edge 握手被拒绝"));
+      });
+
+      ws.onmessage = (ev) => {
+        const data = ev.data;
+        if (typeof data === "string") {
+          if (data.indexOf("Path:turn.end") >= 0) {
+            const id = /X-RequestId:([0-9a-f]+)/i.exec(data);
+            const p = id && edgePending.get(id[1]);
+            if (p) { edgePending.delete(id[1]); p.resolve(); }
+          }
+          return;
+        }
+        const buf = new Uint8Array(data);
+        if (buf.length < 2) return;
+        const headLen = (buf[0] << 8) | buf[1];
+        if (2 + headLen > buf.length) return;
+        const head = String.fromCharCode.apply(null, buf.subarray(2, 2 + headLen));
+        const id = /X-RequestId:([0-9a-f]+)/i.exec(head);
+        const p = id && edgePending.get(id[1]);
+        if (p) p.chunks.push(buf.subarray(2 + headLen));
+      };
+      ws.onclose = () => { edgeWs = null; edgeConnecting = null; edgeRejectAll(new Error(ltT("Edge 连接已断开"))); };
+      ws.onerror = () => {  };
+
+      ws.send('Content-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n' + JSON.stringify({
+        context: { synthesis: { audio: {
+          metadataoptions: { sentenceBoundaryEnabled: "false", wordBoundaryEnabled: "false" },
+          outputFormat: "audio-24khz-48kbitrate-mono-mp3"
+        } } }
+      }));
+      edgeWs = ws;
+      return ws;
+    })().finally(() => { edgeConnecting = null; });
+    return edgeConnecting;
+  }
+
+  async function edgeTTSInPage(text, voice, lang) {
+    const t = String(text || "").trim().slice(0, 2000);
+    if (!t) throw new Error(ltT("没有要朗读的文本"));
+    const ws = await edgeConnect();
+    const id = edgeRandomId();
+    const chunks = [];
+    // 与 background 一致：SSML 的 xml:lang 跟着音色自己的地区走
+    const m = String(voice || "").match(/^([a-z]{2,3})-([A-Za-z]{2})-/);
+    const ssmlLang = m ? m[1] + "-" + m[2] : (lang || "en-US");
+    const done = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        edgePending.delete(id);
+        reject(new Error(ltT("Edge 合成超时")));
+      }, 20000);
+      edgePending.set(id, {
+        chunks,
+        resolve: () => { clearTimeout(timer); resolve(); },
+        reject: (e) => { clearTimeout(timer); reject(e); }
+      });
+    });
+    done.catch(() => {  });
+    try {
+      ws.send("X-RequestId:" + id + "\r\nContent-Type:application/ssml+xml\r\nPath:ssml\r\n\r\n" +
+        edgeSsml(t, voice, ssmlLang));
+      await done;
+    } catch (e) {
+      if (!edgeWs || edgeWs.readyState !== 1) edgeDrop();
+      throw e;
+    }
+
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.length; }
+    if (!bytes.length) throw new Error(ltT("Edge 返回了空音频"));
+    if (!(bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) &&
+        !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) {
+      throw new Error(ltT("Edge 返回的不是音频"));
+    }
+    return new Blob([bytes], { type: "audio/mpeg" });
+  }
+
   async function edgeAudioUrl(text, voice, lang) {
     const key = "edge|" + voice + "|" + lang + "|" + text;
     const hit = ttsCache.get(key);
@@ -2290,15 +2852,29 @@
       ttsCache.set(key, hit);
       return hit;
     }
-    const res = await send({ type: "edgeTts", text, voice, lang });
-    if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
-    const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
+    let blob;
+    try {
+      blob = await edgeTTSInPage(text, voice, lang);
+    } catch (e) {
+      // Edge 浏览器保留 background 的旧路径兜底；Chrome 下后台连接必被拒绝，
+      // 不再多等一次。
+      if (!/\bEdg\//i.test(String(navigator.userAgent || ""))) throw e;
+      const res = await send({ type: "edgeTts", text, voice, lang });
+      if (!res || res.error || !res.b64) throw new Error((res && res.error) || (e && e.message) || "empty");
+      const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
+      rememberAudio(key, objUrl);
+      return objUrl;
+    }
+    const objUrl = URL.createObjectURL(blob);
     rememberAudio(key, objUrl);
     return objUrl;
   }
 
   function apiReady() {
-    return !!String(cfg.ttsModel || "").trim() && !!String(cfg.ttsVoice || "").trim();
+    if (!String(cfg.ttsModel || "").trim()) return false;
+    const langs = (cfg.ttsVoiceLangs && typeof cfg.ttsVoiceLangs === "object")
+      ? Object.keys(cfg.ttsVoiceLangs).length : 0;
+    return !!String(cfg.ttsVoice || "").trim() || !!String(cfg.ttsVoiceUK || "").trim() || langs > 0;
   }
 
   function apiVoiceFor(lang) {
@@ -2338,13 +2914,13 @@
     return task;
   }
 
-  function prefetchSpeech(text) {
+  function prefetchSpeech(text, langOverride) {
     if (running || explaining || chatBusy) return;
     if (curVoiceId() !== "api" || !apiReady()) return;
-    const t = String(text || "").trim().slice(0, 300);
-    if (!t || !/[A-Za-z]/.test(t)) return;
-    for (const lang of ["en-GB", "en-US"]) {
-      apiAudioUrl(t, lang).catch(() => {  });
+    const t = String(text || "").trim().slice(0, SPEAK_MAX);
+    if (!t || !/\p{L}/u.test(t)) return;
+    for (const p of pronChoices(t, langOverride)) {
+      apiAudioUrl(t, p.tag).catch(() => {  });
     }
   }
 
@@ -2362,7 +2938,7 @@
   function setPlayIcon(playing) {
     if (!curPlayer || playerBusy) return;
     curPlayer.btn.textContent = playing ? "❚❚" : "▶";
-    curPlayer.btn.title = playing ? "暂停" : "播放";
+    curPlayer.btn.title = playing ? ltT("暂停") : ltT("播放");
     curPlayer.wrap.classList.toggle("is-playing", !!playing);
   }
 
@@ -2372,7 +2948,7 @@
     curPlayer.wrap.classList.toggle("is-loading", playerBusy);
     if (playerBusy) {
       curPlayer.btn.textContent = "…";
-      curPlayer.btn.title = "正在取语音";
+      curPlayer.btn.title = ltT("正在取语音");
     } else {
       syncPlayerUI();
     }
@@ -2396,7 +2972,7 @@
       curPlayer.wrap.classList.add("is-local");
       curPlayer.fill.style.width = "0%";
       curPlayer.dot.style.left = "0%";
-      curPlayer.time.textContent = "本机语音 · 无进度";
+      curPlayer.time.textContent = ltT("本机语音 · 无进度");
       const ss = window.speechSynthesis;
       setPlayIcon(!!(ss && ss.speaking && !ss.paused));
       return;
@@ -2408,7 +2984,7 @@
 
     if (!draggingBar) paintRatio(pendingSeek != null ? pendingSeek : (dur ? pos / dur : 0));
     if (a && a.src) {
-      curPlayer.time.textContent = dur ? fmtTime(pos) + " / " + fmtTime(dur) : "载入中…";
+      curPlayer.time.textContent = dur ? fmtTime(pos) + " / " + fmtTime(dur) : ltT("载入中…");
     } else {
       curPlayer.time.textContent = "0:00 / 0:00";
     }
@@ -2424,12 +3000,12 @@
       wrap = document.createElement("div");
       wrap.className = "lt-player";
       wrap.innerHTML =
-        '<button class="lt-pl-play" type="button" title="播放">▶</button>' +
-        '<div class="lt-pl-bar" role="slider" aria-label="播放进度">' +
+        '<button class="lt-pl-play" type="button" title="' + ltT("播放") + '">▶</button>' +
+        '<div class="lt-pl-bar" role="slider" aria-label="' + ltT("播放进度") + '">' +
           '<div class="lt-pl-fill"></div><div class="lt-pl-dot"></div>' +
         '</div>' +
         '<span class="lt-pl-time">0:00 / 0:00</span>' +
-        '<button class="lt-pl-rate" type="button" title="切换语速"></button>';
+        '<button class="lt-pl-rate" type="button" title="' + ltT("切换语速") + '"></button>';
       const en = card.querySelector(".lt-src-en");
       if (en) en.parentNode.insertBefore(wrap, en.nextSibling);
       else card.appendChild(wrap);
@@ -2485,7 +3061,7 @@
         else { try { ss.pause(); } catch (e) {  } setPlayIcon(false); }
         return;
       }
-      if (speakLocal(sample, lastAccent) !== false) setPlayIcon(true);
+      if (speakLocal(sample, (curView && curView.lang) || lastLang) !== false) setPlayIcon(true);
       return;
     }
 
@@ -2494,7 +3070,7 @@
     if (a.src && playerText === sample) {
       if (a.paused || a.ended) {
         if (a.ended) { try { a.currentTime = 0; } catch (e) {  } }
-        try { await a.play(); } catch (e) { setStatus("播放被浏览器拦下了，再点一次试试"); }
+        try { await a.play(); } catch (e) { setStatus(ltT("播放被浏览器拦下了，再点一次试试")); }
       } else {
         a.pause();
       }
@@ -2507,7 +3083,7 @@
 
     setPlayerBusy(true);
     try {
-      await speak(sample, lastAccent, null, a);
+      await speak(sample, (curView && curView.lang) || lastLang, null, a);
     } catch (e) {  }
     setPlayerBusy(false);
     syncPlayerUI();
@@ -2521,7 +3097,7 @@
       try { playerAudio.playbackRate = next; } catch (e) {  }
     }
     if (curPlayer) curPlayer.rate.textContent = rateLabel(next);
-    setStatus("语速 " + rateLabel(next).replace("×", " 倍"));
+    setStatus(ltT("语速 {rate} 倍", { rate: rateLabel(next).replace("×", "") }));
     try {
       chrome.storage.local.get("settings", (r) => {
         const s = Object.assign({}, (r && r.settings) || {}, { ttsRate: next });
@@ -2532,11 +3108,12 @@
     if (isLocalVoice()) {
       const sample = (curView && curView.original) || "";
       const ss = window.speechSynthesis;
-      if (sample && ss && ss.speaking) speakLocal(sample, lastAccent);
+      if (sample && ss && ss.speaking) speakLocal(sample, (curView && curView.lang) || lastLang);
     }
   }
 
   function stopAudio() {
+    speakSeq++;
     curPlayer = null;
     playerText = "";
     pendingSeek = null;
@@ -2574,29 +3151,36 @@
     const us = String(cfg.edgeVoice || "").trim() || "en-US-JennyNeural";
     const uk = String(cfg.edgeVoiceUK || "").trim();
     // 英音留空时用英音音色，而不是拿美音的音色去读英音，否则两种口音听起来一样
-    if (lang === "en-GB") return uk || "en-GB-SoniaNeural";
+    if (String(lang || "").toLowerCase() === "en-gb") return uk || "en-GB-SoniaNeural";
     const key = speechKeyOf(lang);
     if (key && key !== "en") {
       const map = (cfg.edgeVoiceLangs && typeof cfg.edgeVoiceLangs === "object") ? cfg.edgeVoiceLangs : {};
       const picked = String(map[key] || "").trim();
       if (picked) return picked;
+      // 没配置该语言音色时用该语言的默认神经音色，不能拿英语音色去读
+      return EDGE_DEFAULT[key] || us;
     }
     return us;
   }
 
   function ttsAttempts(text, lang, voiceId) {
     const v = voiceOf(voiceId);
-    if (v.api) return apiReady() ? [{ api: true, name: v.name }] : [];
+    const vName = voiceName(v.id);
+    if (v.api) return apiReady() ? [{ api: true, name: vName }] : [];
     if (v.id !== "edge") return [];
-    return [{ edge: edgeVoiceFor(lang), name: v.name }];
+    return [{ edge: edgeVoiceFor(lang), name: vName }];
   }
 
-  let lastAccent = "en-US";
+  let lastLang = "en-US";
 
   async function speak(text, lang, btn, el) {
-    const t = String(text || "").trim().slice(0, 300);
+    const full = String(text || "").trim();
+    const t = full.slice(0, SPEAK_MAX);
     if (!t) return;
-    lastAccent = lang === "en-GB" ? "en-GB" : (lang || "en-US");
+    if (full.length > SPEAK_MAX) {
+      setStatus(ltT("这段超过 {max} 字，只朗读前 {max} 字", { max: SPEAK_MAX }));
+    }
+    lastLang = lang || lastLang || "en-US";
     const seq = ++speakSeq;
     if (btn) btn.classList.add("is-busy");
 
@@ -2610,7 +3194,7 @@
     try {
       const useId = curVoiceId();
       const v = voiceOf(useId);
-      const want = v.name;
+      const want = voiceName(useId);
       if (useId !== "local") {
         const attempts = ttsAttempts(t, lang, useId);
         let failMsg = "";
@@ -2618,7 +3202,7 @@
         for (const c of attempts) {
           if (seq !== speakSeq) return;
           try {
-            const url = c.api ? await apiAudioUrl(t, lastAccent) : await edgeAudioUrl(t, c.edge, lang);
+            const url = c.api ? await apiAudioUrl(t, lastLang) : await edgeAudioUrl(t, c.edge, lang);
             await playUrl(url, withRate, el);
             if (seq !== speakSeq) { try { (el || audioEl).pause(); } catch (e) {  } return; }
             return;
@@ -2626,7 +3210,7 @@
             if (e && e.message && e.message !== "blocked") failMsg = String(e.message);
 
             if (el === playerAudio && e && e.message === "blocked") {
-              setStatus("浏览器拦下了自动播放，再点一次 ▶ 就开始");
+              setStatus(ltT("浏览器拦下了自动播放，再点一次 ▶ 就开始"));
               return;
             }
 
@@ -2635,10 +3219,10 @@
         if (seq !== speakSeq) return;
         if (v.api) {
           setStatus(failMsg || (apiReady()
-            ? "「" + want + "」没取到音频，已改用本机语音"
-            : "「" + want + "」还没配置好发音模型或音色，已改用本机语音"));
+            ? ltT("「{voice}」没取到音频，已改用本机语音", { voice: want })
+            : ltT("「{voice}」还没配置好发音模型或音色，已改用本机语音", { voice: want })));
         } else {
-          setStatus("「" + want + "」没取到音频，已改用本机语音");
+          setStatus(ltT("「{voice}」没取到音频，已改用本机语音", { voice: want }));
         }
       }
       if (seq === speakSeq) speakLocal(t, lang);
@@ -2687,13 +3271,13 @@
       syncPlayerPresence();
     }
 
-    setStatus("音色已切到「" + voiceOf(id).name + "」，试听中…");
+    setStatus(ltT("音色已切到「{name}」，试听中…", { name: voiceName(id) }));
     const sample = curView && curView.original;
     if (sample) prefetchSpeech(sample);
     clearTimeout(voiceTryTimer);
     if (sample) voiceTryTimer = setTimeout(() => {
       voiceTryTimer = null;
-      speak(sample, lastAccent, null);
+      speak(sample, (curView && curView.lang) || lastLang, null);
     }, 80);
   }
 
@@ -2707,17 +3291,17 @@
       item.className = "lt-voiceitem" + (v.id === curVoiceId() ? " is-on" : "");
       const name = document.createElement("span");
       name.className = "lt-vi-name";
-      name.textContent = v.name;
+      name.textContent = voiceName(v.id);
       const hint = document.createElement("span");
       hint.className = "lt-vi-hint";
       let extra = "";
       if (v.api) {
         extra = apiReady() ? " · " + cfg.ttsModel
           : (!String(cfg.ttsModel || "").trim()
-            ? " · 未配置模型，去设置页填写"
-            : " · 未选音色，去设置页拉取音色列表");
+            ? ltT(" · 未配置模型，去设置页填写")
+            : ltT(" · 未选音色，去设置页拉取音色列表"));
       }
-      hint.textContent = v.hint + extra;
+      hint.textContent = voiceHint(v.id) + extra;
       item.appendChild(name);
       item.appendChild(hint);
       item.addEventListener("mousedown", (e) => {
@@ -2755,8 +3339,7 @@
       else openVoiceMenu(btn);
       return;
     }
-    const label = btn.textContent.trim();
-    const lang = label === "英音" ? "en-GB" : label === "美音" ? "en-US" : "";
+    const lang = btn.dataset.lang || "";
     if (!lang) return;
     const card = btn.closest(".lt-src-card");
     const en = card && card.querySelector(".lt-src-en");
@@ -2782,10 +3365,10 @@
     const b = document.createElement("button");
     b.type = "button";
     b.className = "lt-pron-btn lt-voice-btn";
-    b.title = "发音音色：" + cur.name + "（点击切换）";
+    b.title = ltT("发音音色：{name}（点击切换）", { name: voiceName(cur.id) });
     const t = document.createElement("span");
     t.className = "lt-vt";
-    t.textContent = cur.name;
+    t.textContent = voiceName(cur.id);
     const caret = document.createElement("span");
     caret.className = "lt-vcaret";
     caret.textContent = "▾";
@@ -2795,7 +3378,7 @@
     return b;
   }
 
-  function buildPron() {
+  function buildPron(original) {
     const wrap = document.createElement("div");
     wrap.className = "lt-pron";
     const v = voiceOf(curVoiceId());
@@ -2805,10 +3388,12 @@
       b.className = "lt-pron-btn";
       b.textContent = label;
       b.title = title;
+      b.dataset.lang = lang;
       return b;
     };
-    wrap.appendChild(mk("英音", "en-GB", "英式发音 · " + v.name));
-    wrap.appendChild(mk("美音", "en-US", "美式发音 · " + v.name));
+    for (const p of pronChoices(original)) {
+      wrap.appendChild(mk(p.label, p.tag, pronTitle(p, voiceName(v.id))));
+    }
     wrap.appendChild(buildVoiceBtn());
     return wrap;
   }
@@ -2824,9 +3409,9 @@
     head.className = "lt-src-head";
     const label = document.createElement("div");
     label.className = "lt-src-label";
-    label.textContent = "原文";
+    label.textContent = ltT("原文");
     head.appendChild(label);
-    head.appendChild(buildPron());
+    head.appendChild(buildPron(original));
     const en = document.createElement("div");
     en.className = "lt-src-en";
     en.textContent = original;
@@ -2839,6 +3424,7 @@
     const secs = splitSections(md);
     if (!secs.length) {
       body.appendChild(buildSection("", md));
+      if (isWordLike(original)) formatIpaLine(body.querySelector(".lt-md"));
       return;
     }
 
@@ -2851,15 +3437,22 @@
       body.appendChild(buildSection(s.title, s.body));
     }
 
+    // 非中文目标语言的小节标题可能不是「释义」，单词解析仍要美化第一行音标
+    if (isWordLike(original)) formatIpaLine(body.querySelector(".lt-md"));
+
     rearmHover(150);
   }
 
   function isWordLike(text) {
     const t = String(text || "").trim();
-    return !/\s/.test(t) && /^[A-Za-z][A-Za-z'’-]{0,28}$/.test(t);
+    if (!t || /\s/.test(t) || t.length > 40) return false;
+    if (/[.!?;:,。！？；：、]/.test(t)) return false;
+    if (!/^[\p{L}\p{M}\p{N}'’-]+$/u.test(t)) return false;
+    if (/^[\u3400-\u4dbf\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]+$/.test(t)) return t.length <= 8;
+    return t.length <= 30;
   }
 
-  async function runExplain(text, fresh) {
+  async function runExplain(text, fresh, langSrc) {
     const seq = ++explainSeq;
     hideMini();
 
@@ -2879,13 +3472,19 @@
     const sub = panel.querySelector(".lt-sub");
     const askInput = panel.querySelector(".lt-ask input");
     const askBtn = panel.querySelector(".lt-ask-btn");
-    curView = { original: String(text).trim(), reply: "", history: [] };
+    curView = {
+      original: String(text).trim(),
+      reply: "",
+      history: [],
+      lang: speechTagFor(text, langSrc)
+    };
+    lastLang = curView.lang;
 
     askInput.disabled = true;
     askBtn.disabled = true;
 
     showLoading(body);
-    sub.textContent = "解析中";
+    sub.textContent = ltT("解析中");
     syncBack();
 
     explaining = true;
@@ -2901,11 +3500,11 @@
       if (!streamMd) {
         paintExplain(text, "");
         streamMd = panel.querySelector(".lt-explain-body .lt-md");
-        sub.textContent = "生成中";
+        sub.textContent = ltT("生成中");
       }
       pendingText = partial;
       const viewText = pendingText.length > LIVE_RENDER_CAP
-        ? pendingText.slice(0, LIVE_RENDER_CAP) + "\n…（流式预览已截断，完整内容见生成结果）"
+        ? pendingText.slice(0, LIVE_RENDER_CAP) + "\n" + ltT("…（流式预览已截断，完整内容见生成结果）")
         : pendingText;
       if (viewText === lastDrawn) return;
       const now = Date.now();
@@ -2915,12 +3514,13 @@
       if (streamMd) streamMd.innerHTML = mdToHtml(viewText);
     };
     const res = await streamAsk("explain", text, drawStream, {
+      sourceLang: langSrc ? speechLangName(text, langSrc) : cfg.sourceLang,
       onRetry: () => {
         if (seq !== explainSeq || !panel) return;
         pendingText = "";
         lastDrawn = "";
         if (streamMd) streamMd.innerHTML = "";
-        sub.textContent = "重试中";
+        sub.textContent = ltT("重试中");
       }
     });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
@@ -2929,23 +3529,23 @@
     if (!panel) return;
 
     if (res.error) {
-      showError(body, "出错：" + res.error, () => runExplain(text, fresh));
-      sub.textContent = "失败";
+      showError(body, ltT("出错：{err}", { err: res.error }), () => runExplain(text, fresh, langSrc));
+      sub.textContent = ltT("失败");
       return;
     }
 
     curView.reply = res.text || "";
     if (!curView.reply.trim()) {
-      showError(body, "模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。",
-        () => runExplain(text, fresh));
+      showError(body, ltT("模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。"),
+        () => runExplain(text, fresh, langSrc));
       sub.textContent = secs + "s";
       return;
     }
 
     paintExplain(text, curView.reply);
-    if (res.inputTruncated) appendNote(body, "原文超过 2000 字，只解析了前 2000 字。");
-    if (res.truncated) appendNote(body, "输出达到长度上限，解析可能不完整；可调大 max_tokens 或缩短选段后重试。");
-    sub.textContent = (res.cached ? "缓存 · " : "") + secs + "s";
+    if (res.inputTruncated) appendNote(body, ltT("原文超过 2000 字，只解析了前 2000 字。"));
+    if (res.truncated) appendNote(body, ltT("输出达到长度上限，解析可能不完整；可调大 max_tokens 或缩短选段后重试。"));
+    sub.textContent = (res.cached ? ltT("缓存 · ") : "") + secs + "s";
     askInput.disabled = false;
     askBtn.disabled = false;
     prefetchSpeech(curView.original);
@@ -2959,14 +3559,14 @@
     const askBar = panel.querySelector(".lt-ask");
     if (askBar) askBar.style.display = "none";
     showLoading(body);
-    panel.querySelector(".lt-sub").textContent = "翻译中";
+    panel.querySelector(".lt-sub").textContent = ltT("翻译中");
 
     const res = await send({ type: "translate", texts: [text], lang: cfg.targetLang, sourceLang: cfg.sourceLang, pageTitle: document.title || "" });
     if (!panel) return;
-    if (res.error) { showError(body, "出错：" + res.error, () => runSelectionTranslate(text)); return; }
+    if (res.error) { showError(body, ltT("出错：{err}", { err: res.error }), () => runSelectionTranslate(text)); return; }
     const out = (res.results || [])[0];
     body.innerHTML = '<div class="lt-plain"></div>';
-    body.firstChild.textContent = out || "（模型返回为空）";
+    body.firstChild.textContent = out || ltT("（模型返回为空）");
     panel.querySelector(".lt-sub").textContent = "";
   }
 
@@ -2979,7 +3579,7 @@
     selBtn = document.createElement("div");
     selBtn.className = "lt-selbtn";
     selBtn.textContent = "析";
-    selBtn.title = "用本地模型解析（点击）";
+    selBtn.title = ltT("用本地模型解析（点击）");
 
     const SIZE = 34;
     const GAP = 8;
@@ -3015,7 +3615,7 @@
       e.stopPropagation();
       hideSelBtn();
 
-      runExplain(text, !inPanel);
+      runExplain(text, !inPanel, inPanel ? cfg.targetLang : "");
     });
 
     document.documentElement.appendChild(selBtn);
@@ -3041,17 +3641,21 @@
     const text = sel.toString().replace(/\s+/g, " ").trim();
     if (!text || text.length > 800 || !/\p{L}/u.test(text)) { hideSelBtn(); return; }
 
-    const src = String(cfg.sourceLang || "英文").trim();
-    if (src === "英文" || src === "英语") {
-      const cjk = (text.match(/[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g) || []).length;
-      const latin = (text.match(/[A-Za-z]/g) || []).length;
-      if (!latin || cjk >= latin) { hideSelBtn(); return; }
-    }
-
     const node = sel.anchorNode;
     const host = node && (node.nodeType === 1 ? node : node.parentElement);
     if (host && host.closest && host.closest(".lt-selbtn,.lt-pill,.lt-hoverdot,.lt-mini,.lt-chat")) { hideSelBtn(); return; }
     const inPanel = !!(host && host.closest && host.closest(".lt-explain"));
+
+    // 页面里选中的已经是目标语言、且明显不是源语言时，不显示「析」按钮；
+    // 解析面板里的文字本来就是目标语言，仍允许继续解析
+    const srcDef = langDefOf(cfg.sourceLang);
+    const tgtDef = langDefOf(cfg.targetLang);
+    if (!inPanel && srcDef && tgtDef && srcDef.key !== tgtDef.key &&
+        srcDef.script !== tgtDef.script &&
+        matchesScript(text, tgtDef.script) && !matchesScript(text, srcDef.script)) {
+      hideSelBtn();
+      return;
+    }
 
     if (inPanel && host.closest(".lt-ask,.lt-explain-head")) { hideSelBtn(); return; }
     if (host && host.closest && host.closest("input,textarea,[contenteditable='true']")) {
@@ -3080,7 +3684,7 @@
 
   let lastProbe = -Infinity;
 
-  function wordAtPoint(x, y) {
+  function wordAtPoint(x, y, langOverride) {
     let node = null;
     let offset = 0;
     try {
@@ -3095,26 +3699,50 @@
     if (!node || node.nodeType !== 3) return "";
 
     const text = node.nodeValue || "";
-    const isW = (c) => /[A-Za-z'’-]/.test(c);
+    const tag = speechTagFor(text, langOverride);
+
+    // 拉丁、西里尔等按空格分词；中日韩/泰文用 Intl.Segmenter 取词
+    try {
+      if (window.Intl && Intl.Segmenter) {
+        const seg = new Intl.Segmenter(tag, { granularity: "word" });
+        let at = 0;
+        for (const item of seg.segment(text)) {
+          const end = at + item.segment.length;
+          if ((offset >= at && offset < end) || (offset === end && !text[end])) {
+            const w = String(item.segment).replace(/^['’\-\s]+|['’\-\s]+$/g, "").trim();
+            if (item.isWordLike && w && w.length <= 40 && /\p{L}/u.test(w)) return w;
+            return "";
+          }
+          at = end;
+        }
+        return "";
+      }
+    } catch (e) {  }
+
+    const isW = (c) => /[\p{L}\p{M}\p{N}'’-]/u.test(c);
     let s = offset;
     let e = offset;
     while (s > 0 && isW(text[s - 1])) s--;
     while (e < text.length && isW(text[e])) e++;
 
-    const w = text.slice(s, e).replace(/^['’-]+|['’-]+$/g, "");
-    if (w.length < 2 || w.length > 28) return "";
-    if (!/^[A-Za-z][A-Za-z'’-]*$/.test(w)) return "";
+    let w = text.slice(s, e).replace(/^['’\-\s]+|['’\-\s]+$/g, "").trim();
+    if (w.length > 12) {
+      const rel = offset - s;
+      w = w.slice(Math.max(0, rel - 3), Math.max(0, rel - 3) + 6);
+    }
+    if (!w || w.length > 40 || !/\p{L}/u.test(w)) return "";
     return w;
   }
 
   let prefetchedWord = "";
-  function prefetchQuick(w) {
+  function prefetchQuick(w, langOverride) {
     const t = String(w || "").trim();
     if (!t || t === prefetchedWord) return;
     prefetchedWord = t;
+    const src = langOverride ? speechLangName(t, langOverride) : cfg.sourceLang;
     try {
-      send({ type: "quickLook", text: t, lang: cfg.targetLang })
-        .then((r) => { if (r && !r.error) prefetchSpeech(t); })
+      send({ type: "quickLook", text: t, lang: cfg.targetLang, sourceLang: src })
+        .then((r) => { if (r && !r.error) prefetchSpeech(t, src); })
         .catch(() => {  });
     } catch (e) {  }
   }
@@ -3144,6 +3772,7 @@
 
   let miniEl = null;
   let miniWord = "";
+  let miniLangSrc = "";
   let miniSeq = 0;
   let miniHideTimer = null;
   let miniCloseTimer = null;
@@ -3225,7 +3854,7 @@
     row.className = "lt-mini-hook";
     const tag = document.createElement("span");
     tag.className = "lt-mini-hook-tag";
-    tag.textContent = "记";
+    tag.textContent = ltT("记");
     row.appendChild(tag);
     const val = document.createElement("span");
     val.className = "lt-mini-hook-text";
@@ -3234,10 +3863,41 @@
     return row;
   }
 
+  // 悬停词卡的发音按钮：标签（英/美/语言简称）与提示随界面语言变
+  function buildMiniPron(word, langSrc) {
+    const pron = document.createElement("span");
+    pron.className = "lt-mini-pron";
+    const voice = voiceOf(curVoiceId());
+    const choices = pronChoices(word, langSrc);
+    for (const p of choices) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "lt-mini-pron-btn";
+      b.textContent = p.short;
+      b.dataset.lang = p.tag;
+      b.title = pronTitle(p, voiceName(voice.id));
+      b.addEventListener("mousedown", (e) => e.preventDefault());
+      b.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        if (audioEl) {
+          try { audioEl.pause(); setPlayIcon(false); } catch (err) {  }
+        }
+        speak(word, p.tag, b, miniAudioEl());
+      });
+      pron.appendChild(b);
+    }
+    return pron;
+  }
+
   async function openMini(word, x, y, inPanel) {
     hideMini();
     const seq = ++miniSeq;
     miniWord = word;
+    // 解析面板里的文字是目标语言，发音与词卡都要按目标语言处理
+    const langSrc = inPanel ? cfg.targetLang : cfg.sourceLang;
+    miniLangSrc = langSrc;
 
     const el = document.createElement("div");
     el.className = "lt-mini";
@@ -3249,35 +3909,14 @@
     wEl.textContent = word;
     head.appendChild(wEl);
 
-    const pron = document.createElement("span");
-    pron.className = "lt-mini-pron";
-    const voice = voiceOf(curVoiceId());
-    for (const [label, lang] of [["英", "en-GB"], ["美", "en-US"]]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.className = "lt-mini-pron-btn";
-      b.textContent = label;
-      b.title = (lang === "en-GB" ? "英式发音 · " : "美式发音 · ") + voice.name;
-      b.addEventListener("mousedown", (e) => e.preventDefault());
-      b.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-
-        if (audioEl) {
-          try { audioEl.pause(); setPlayIcon(false); } catch (err) {  }
-        }
-        speak(word, lang, b, miniAudioEl());
-      });
-      pron.appendChild(b);
-    }
-    head.appendChild(pron);
+    head.appendChild(buildMiniPron(word, langSrc));
     el.appendChild(head);
 
     const body = document.createElement("div");
     body.className = "lt-mini-body";
     const load = document.createElement("div");
     load.className = "lt-mini-loading";
-    load.textContent = "查询中…";
+    load.textContent = ltT("查询中…");
     body.appendChild(load);
     el.appendChild(body);
 
@@ -3287,8 +3926,8 @@
       const openBtn = document.createElement("button");
       openBtn.type = "button";
       openBtn.className = "lt-mini-open";
-      openBtn.textContent = "完整解析";
-      openBtn.title = "在解析面板里打开「" + word + "」的完整解析";
+      openBtn.textContent = ltT("完整解析");
+      openBtn.title = ltT("在解析面板里打开「{word}」的完整解析", { word });
 
       openBtn.addEventListener("mousedown", (e) => e.preventDefault());
       openBtn.addEventListener("click", (e) => {
@@ -3296,7 +3935,7 @@
         e.stopPropagation();
         hideMini();
 
-        runExplain(word, !inPanel);
+        runExplain(word, !inPanel, inPanel ? cfg.targetLang : "");
       });
       foot.appendChild(openBtn);
       el.appendChild(foot);
@@ -3328,6 +3967,11 @@
     placeMini(el, x, y);
     miniExpire = setTimeout(() => { if (!miniOver) hideMini(); }, 9000);
 
+    // 词卡自动发音：卡片弹出后自动读一遍该词（设置页可关闭）
+    if (cfg.hoverSpeak && choices.length) {
+      try { speak(word, choices[0].tag, null, miniAudioEl()); } catch (e) {  }
+    }
+
     const paintMini = (txt) => {
       if (seq !== miniSeq || !miniEl) return 0;
       body.innerHTML = "";
@@ -3350,21 +3994,25 @@
       if (now - lastDraw < 80) return;
       lastDraw = now;
       if (paintMini(partial)) placeMini(el, x, y);
-    });
+    }, { sourceLang: inPanel ? speechLangName(word, cfg.targetLang) : cfg.sourceLang });
     if (seq !== miniSeq || !miniEl) return;
 
     if (res.error || !String(res.text || "").trim()) {
       body.innerHTML = "";
       const err = document.createElement("div");
       err.className = "lt-mini-err";
-      err.textContent = res.error ? "查询失败：" + String(res.error).slice(0, 36) : "没查到释义";
+      // 原始错误单独存一份，切界面语言时按新语言重新拼提示
+      err.dataset.ltErr = res.error ? String(res.error).slice(0, 36) : "";
+      err.textContent = err.dataset.ltErr
+        ? ltT("查询失败：{err}", { err: err.dataset.ltErr })
+        : ltT("没查到释义");
       body.appendChild(err);
       return;
     }
     if (!paintMini(res.text)) {
       const err = document.createElement("div");
       err.className = "lt-mini-err";
-      err.textContent = "没查到释义";
+      err.textContent = ltT("没查到释义");
       body.appendChild(err);
     }
     placeMini(el, x, y);
@@ -3429,7 +4077,7 @@
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) { cancelHover(); return; }
 
-    const w = wordAtPoint(e.clientX, e.clientY);
+    const w = wordAtPoint(e.clientX, e.clientY, inPanel ? cfg.targetLang : "");
     if (!w) {
       cancelHover();
 
@@ -3451,7 +4099,7 @@
     clearTimeout(hoverDotTimer);
     hoverDotTimer = setTimeout(() => {
       showDot(hoverAt.x, hoverAt.y);
-      prefetchQuick(w);
+      prefetchQuick(w, hoverInPanel ? cfg.targetLang : "");
     }, 400);
     hoverTimer = setTimeout(() => hoverFire(w), HOVER_MS);
   }
@@ -3555,7 +4203,7 @@
       if (running) setAborted(true);
       clearAll();
 
-      if (!wasRunning) setStatus("已恢复原文");
+      if (!wasRunning) setStatus(ltT("已恢复原文"));
     } else if (running) {
       setAborted(true);
     } else {

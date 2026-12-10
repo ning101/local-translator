@@ -1,13 +1,20 @@
-const DEFAULTS = { endpoint: "", model: "", sourceLang: "英文", targetLang: "中文", mode: "dual", hoverExplain: false, voiceId: "edge", speechSource: "online" };
+const DEFAULTS = {
+  endpoint: "", model: "", sourceLang: "英文", targetLang: "中文", mode: "dual",
+  hoverExplain: false, hoverSpeak: false, voiceId: "edge", speechSource: "online", uiLang: "auto"
+};
 
 async function load() {
   const res = await new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: "getSettings" }, (r) => resolve(r || {}));
   });
   const s = Object.assign({}, DEFAULTS, res.settings || {});
-  document.getElementById("langPair").textContent = (s.sourceLang || "英文") + " → " + (s.targetLang || "中文");
-  document.getElementById("model").textContent = s.model || "未设置";
-  document.getElementById("endpoint").textContent = s.endpoint || "未设置";
+  // 界面语言跟随设置；默认跟随浏览器
+  ltSetLang(s.uiLang);
+  ltApplyI18n(document);
+  document.getElementById("langPair").textContent =
+    ltLangLabel(s.sourceLang || "英文") + " → " + ltLangLabel(s.targetLang || "中文");
+  document.getElementById("model").textContent = s.model || ltT("未设置");
+  document.getElementById("endpoint").textContent = s.endpoint || ltT("未设置");
   document.getElementById("mode").value = s.mode || "dual";
   document.getElementById("voice").value = s.voiceId === "api" || s.voiceId === "local" ? s.voiceId : "edge";
   paintHover(!!s.hoverExplain);
@@ -17,7 +24,8 @@ async function load() {
 function paintHover(on) {
   const btn = document.getElementById("hover");
   btn.classList.toggle("on", on);
-  document.getElementById("hoverLabel").textContent = "页面悬停约 1 秒弹卡片：" + (on ? "开" : "关");
+  document.getElementById("hoverLabel").textContent =
+    ltT("页面悬停约 1 秒弹卡片：{state}", { state: on ? ltT("开") : ltT("关") });
 }
 
 function setTabAvailable(ok, msg) {
@@ -31,7 +39,7 @@ function setTabAvailable(ok, msg) {
     hint.textContent = "";
   } else {
     hint.style.display = "block";
-    hint.textContent = msg || "当前页面不支持注入（如浏览器内置页面），请切换到普通网页";
+    hint.textContent = msg || ltT("当前页面不支持注入（如浏览器内置页面），请切换到普通网页");
   }
 }
 
@@ -56,10 +64,10 @@ async function tellTab(payload) {
 let pageTranslated = false;
 function paintTranslate() {
   const btn = document.getElementById("translate");
-  btn.textContent = pageTranslated ? "恢复原文" : "翻译本页";
+  btn.textContent = pageTranslated ? ltT("恢复原文") : ltT("翻译本页");
   btn.title = pageTranslated
-    ? "撤销本页译文，恢复原文"
-    : "整页一次性译完，进度条点一下可中途停止";
+    ? ltT("撤销本页译文，恢复原文")
+    : ltT("整页一次性译完，进度条点一下可中途停止");
 }
 
 async function refreshState() {
@@ -122,5 +130,15 @@ document.getElementById("openOptions").addEventListener("click", (e) => {
   chrome.runtime.openOptionsPage();
 });
 
-load();
-refreshState();
+// 界面语言改了就把弹窗重画一次，不用关掉重开
+try {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local" || !changes.settings) return;
+    const next = changes.settings.newValue || {};
+    const prev = changes.settings.oldValue || {};
+    if (String(next.uiLang || "") === String(prev.uiLang || "")) return;
+    load().then(() => refreshState());
+  });
+} catch (e) { }
+
+load().then(() => refreshState());
