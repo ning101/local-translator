@@ -272,8 +272,13 @@
       <p class="sub" data-i18n>只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。</p>
 
       <div class="field">
-        <label for="ttsModel"><span data-i18n>发音模型</span> <span data-i18n>OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts</span></label>
-        <input id="ttsModel" data-i18n-ph="填写语音模型 ID" placeholder="填写语音模型 ID" />
+        <label for="ttsModel"><span data-i18n>发音模型</span> <span data-i18n>按 /v1/models 分类选择 TTS 模型，如 tts-1、gpt-4o-mini-tts；也可手填</span></label>
+        <div class="row">
+          <input id="ttsModel" data-i18n-ph="选择或手填发音模型 ID" placeholder="选择或手填发音模型 ID" />
+          <button id="fetchTtsModels" type="button" class="fit" data-i18n>拉取列表</button>
+        </div>
+        <select id="ttsModelList" style="margin-top:8px; display:none"></select>
+        <div class="note" data-i18n>列表从 /v1/models 读取，按 OpenAI 模板区分对话与发音模型；发音接口另填地址时从该地址单独拉取。</div>
       </div>
 
       <div class="grid">

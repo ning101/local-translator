@@ -118,8 +118,10 @@ function hasScript(text, script) {
     return countScript(text, "kana") > 0 || countScript(text, "han") > 0;
   }
   if (script === "han") {
-    return countScript(text, "han") > 0 && countScript(text, "kana") === 0 &&
-      countScript(text, "hangul") === 0;
+    // 有假名且没有谚文时，带汉字的文本应按日文处理，而不是中文。
+    const kana = countScript(text, "kana");
+    return countScript(text, "han") > 0 &&
+      (!kana || countScript(text, "hangul") > 0);
   }
   return countScript(text, script) > 0;
 }
@@ -1660,14 +1662,25 @@ async function speechTTS(text, lang, settings) {
   const uk = String(s.ttsVoiceUK || "").trim();
   const def = String(s.ttsVoice || "").trim();
   const langs = (s.ttsVoiceLangs && typeof s.ttsVoiceLangs === "object") ? s.ttsVoiceLangs : {};
+  const catalog = (s.ttsVoiceCatalog && typeof s.ttsVoiceCatalog === "object") ? s.ttsVoiceCatalog : {};
+  const fromCatalog = (key) => {
+    const list = catalog[key] || (key ? catalog[String(key).toLowerCase()] : null);
+    if (!Array.isArray(list)) return "";
+    for (const v of list) {
+      const id = String(v || "").trim();
+      if (id) return id;
+    }
+    return "";
+  };
   const langVoice = base && base !== "en"
-    ? String(langs[base] || langs[langTag] || "").trim()
+    ? String(langs[base] || langs[langTag] || fromCatalog(base) || fromCatalog(langTag) || "").trim()
     : "";
-  const voice = /^en-GB$/i.test(langTag) && uk ? uk : (langVoice || def);
+  // 非英文语言绝不能回退到默认英文音色，否则自动检测成日文后仍会用英文音色朗读。
+  const voice = /^en-GB$/i.test(langTag) && uk ? uk : (langVoice || (base && base !== "en" ? "" : def));
   if (!voice) {
     const defLang = langDefOf(base);
     throw new Error(base && base !== "en"
-      ? "还没有选择「" + (defLang ? defLang.name : base) + "」的接口音色：请先在设置页拉取音色列表并选择，或填写一个通用音色"
+      ? "还没有选择「" + (defLang ? defLang.name : base) + "」的接口音色：请在设置页拉取音色列表后保存，或改用 Edge / 本机发音"
       : "还没有选择接口音色：请先在设置页拉取音色列表，再选美音音色");
   }
 
@@ -1846,15 +1859,66 @@ async function listVoices(settings) {
   };
 }
 
-async function listModels(settings) {
-  const s = settings || (await getSettings());
-  ensureConfig({ endpoint: s.endpoint, model: "_list_" });
-  const url = apiUrls(s.endpoint).models;
+// OpenAI 官方 /v1/models 的 Model 对象是 {id, object:"model", created, owned_by}，
+// 没有 type 字段；兼容服务可能另带 type/model_type/category 等提示。
+// 先看显式提示，再按官方语音模型 ID（tts-1 / tts-1-hd / gpt-4o-mini-tts）兜底。
+const MODEL_SPEECH = "speech";
+const MODEL_CHAT = "chat";
+const MODEL_OTHER = "other";
+const SPEECH_HINT_RE = /(^|[\s\-_/])(tts|speech|voice|audio[\s\-_/]?speech|text[\s\-_/]?to[\s\-_/]?speech)($|[\s\-_/])/i;
+const CHAT_HINT_RE = /(chat|completion|language|llm|(^|[\s\-_/])text($|[\s\-_/]))/i;
+const OTHER_HINT_RE = /(embed|rerank|bge|e5-|gte-|whisper|transcribe|asr|realtime|image|dall[\s\-_]?e|moderation)/i;
+const SPEECH_ID_RE = /(^|[-_/])(tts|speech|text[-_]?to[-_]?speech)($|[-_/0-9])|^gpt-4o-mini-tts$/i;
+
+function modelTypeOf(entry) {
+  const m = typeof entry === "string" ? { id: entry } : (entry || {});
+  const id = String(m.id || m.name || "").trim();
+  if (!id) return { id: "", type: "" };
+  const hints = [];
+  const addHint = (v) => {
+    if (typeof v === "string") hints.push(v);
+    else if (Array.isArray(v)) {
+      for (const x of v) if (typeof x === "string") hints.push(x);
+    } else if (v && typeof v === "object") {
+      for (const k of Object.keys(v)) {
+        if (v[k] === true || v[k] === 1) hints.push(k);
+        else if (typeof v[k] === "string") hints.push(k + " " + v[k]);
+      }
+    }
+  };
+  addHint(m.type);
+  addHint(m.model_type);
+  addHint(m.modelType);
+  addHint(m.category);
+  addHint(m.capabilities);
+  addHint(m.tags);
+  // object:"model" 是官方通用值，不参与分类；其他 object 才当作提示。
+  if (m.object && String(m.object) !== "model") addHint(m.object);
+  const hint = hints.join(" ").toLowerCase();
+  if (SPEECH_HINT_RE.test(hint)) return { id, type: MODEL_SPEECH };
+  if (OTHER_HINT_RE.test(hint)) return { id, type: MODEL_OTHER };
+  if (CHAT_HINT_RE.test(hint)) return { id, type: MODEL_CHAT };
+  if (OTHER_HINT_RE.test(id)) return { id, type: MODEL_OTHER };
+  if (SPEECH_ID_RE.test(id)) return { id, type: MODEL_SPEECH };
+  return { id, type: MODEL_CHAT };
+}
+
+async function listModels(settings, purpose) {
+  const s = await resolveSettings(settings);
+  const isSpeech = purpose === "speech";
+  const endpoint = isSpeech
+    ? (String(s.ttsEndpoint || "").trim() || s.endpoint)
+    : s.endpoint;
+  const apiKey = isSpeech
+    ? (String(s.ttsApiKey || "").trim() || s.apiKey)
+    : s.apiKey;
+  ensureConfig({ endpoint, model: "_list_" });
+  const url = apiUrls(endpoint).models;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 15000);
   let res;
   try {
-    res = await fetch(url, { headers: { Authorization: authHeader(s.apiKey) }, signal: ctrl.signal });
+    res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
   } catch (e) {
     throw fetchFailure(e, "拉取模型列表超时（15 秒）", "连不上 " + url + "。请检查设置里的接口地址和服务端状态");
   } finally {
@@ -1874,9 +1938,19 @@ async function listModels(settings) {
     throw new Error("接口返回的不是 JSON：" + String(raw).slice(0, 120));
   }
   const arr = Array.isArray(data?.data) ? data.data : (Array.isArray(data?.models) ? data.models : []);
-  const all = arr.map((m) => (typeof m === "string" ? m : (m && (m.id || m.name)) || "")).filter(Boolean);
-  const chat = all.filter((id) => !/embed|rerank|bge|e5-|gte-/i.test(id));
-  return { models: chat.length ? chat : all, all };
+  const entries = arr.map(modelTypeOf).filter((e) => e.id);
+  const uniq = (list) => Array.from(new Set(list));
+  const all = uniq(entries.map((e) => e.id));
+  // 兼容旧调用方：models 仍是对话模型；只有列表里全是非对话模型时才原样返回。
+  const chat = uniq(entries.filter((e) => e.type === MODEL_CHAT).map((e) => e.id));
+  const speech = uniq(entries.filter((e) => e.type === MODEL_SPEECH).map((e) => e.id));
+  return {
+    models: chat.length ? chat : all,
+    speechModels: speech,
+    all,
+    purpose: isSpeech ? "speech" : "chat",
+    url
+  };
 }
 
 function isSingleWord(text) {
@@ -2967,7 +3041,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else if (msg.type === "listVoices") {
         sendResponse(await listVoices(settingsOverride));
       } else if (msg.type === "listModels") {
-        sendResponse(await listModels(settingsOverride));
+        sendResponse(await listModels(settingsOverride, msg.purpose));
       } else if (msg.type === "clearCache") {
         await cacheClear();
         sendResponse({ ok: true });

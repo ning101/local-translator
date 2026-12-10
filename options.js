@@ -1,6 +1,7 @@
 const FIELDS = ["endpoint", "model", "apiKey", "sourceLang", "targetLang", "chunkChars",
   "concurrency", "maxTokens", "temperature", "timeoutMs", "extraRule", "selectionButton",
-  "hoverExplain", "hoverSpeak", "uiLang", "ttsRate", "ttsEndpoint", "ttsModel", "ttsApiKey"];
+  "hoverExplain", "hoverSpeak", "uiLang", "ttsRate", "ttsEndpoint", "ttsModel", "ttsApiKey",
+  "ttsVoiceCatalog"];
 
 const DEFAULTS = Object.assign({}, LT_DEFAULTS);
 
@@ -176,6 +177,50 @@ function sampleFor(lang) {
 }
 
 let apiVoices = null;
+let apiVoiceCatalog = {};
+
+// 音色列表缓存：接口地址 / 发音模型 / Key 没变时直接复用，不用每次重新拉取
+const VOICE_CACHE_KEY = "voiceListCache";
+let voiceCacheSig = "";
+let voiceCacheStale = false;
+
+// 只看真正决定音色列表的字段；tts 项留空时沿用翻译接口的地址和 Key
+function voiceConfigSig(s) {
+  const get = (k) => String((s && s[k]) || "").trim();
+  return JSON.stringify([
+    get("ttsEndpoint") || get("endpoint"),
+    get("ttsModel"),
+    get("ttsApiKey") || get("apiKey")
+  ]);
+}
+
+function readVoiceCache() {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(VOICE_CACHE_KEY, (r) => resolve(r[VOICE_CACHE_KEY] || null));
+  });
+}
+
+function writeVoiceCache(voices) {
+  return new Promise((resolve) => {
+    chrome.storage.local.set(
+      { [VOICE_CACHE_KEY]: { sig: voiceConfigSig(collect()), voices } }, resolve);
+  });
+}
+
+function clearVoiceCache() {
+  return new Promise((resolve) => {
+    chrome.storage.local.remove(VOICE_CACHE_KEY, resolve);
+  });
+}
+
+// 配置变了以后，设置里按旧列表生成的语言候选也不能继续给网页端用
+async function clearStoredVoiceCatalog() {
+  const cur = await chrome.storage.local.get("settings");
+  const stored = cur.settings || {};
+  if (!Object.keys(stored.ttsVoiceCatalog || {}).length) return;
+  await chrome.storage.local.set({ settings: Object.assign({}, stored, { ttsVoiceCatalog: {} }) });
+}
+
 const voiceStore = {
   api: { us: DEFAULTS.ttsVoice, uk: DEFAULTS.ttsVoiceUK, langs: {} },
   edge: { us: DEFAULTS.edgeVoice, uk: DEFAULTS.edgeVoiceUK, langs: {} },
@@ -358,6 +403,15 @@ async function load() {
   }
   const src = SOURCES.includes(s.voiceId) ? s.voiceId : "edge";
   setRadio(src);
+  const cached = await readVoiceCache();
+  voiceCacheSig = cached ? String(cached.sig || "") : "";
+  apiVoices = cached && Array.isArray(cached.voices) && cached.sig === voiceConfigSig(s)
+    ? cached.voices : null;
+  // 缓存还在但当前配置对不上（例如别的页面改了接口），算作失效
+  voiceCacheStale = !!cached && !apiVoices;
+  apiVoiceCatalog = apiVoices && apiVoices.length
+    ? buildApiVoiceCatalog()
+    : cleanVoiceCatalog(s.ttsVoiceCatalog || (res.settings && res.settings.ttsVoiceCatalog));
   voiceStore.api = {
     us: String(s.ttsVoice || DEFAULTS.ttsVoice),
     uk: String(s.ttsVoiceUK || ""),
@@ -375,6 +429,12 @@ async function load() {
     langs: storedLangMap(s.localVoiceLangs)
   };
   showSource(src, false, preferredSpeechKey(s));
+  if (src === "api") {
+    if (voiceCacheStale) voiceTip(ltT("接口配置已更改，请重新拉取音色列表"), true);
+    else if (apiVoices && apiVoices.length) {
+      voiceTip(ltT("已使用缓存的 {n} 个音色，配置未变无需重新拉取", { n: apiEntries().length }));
+    }
+  }
   updateBrowserLangHint(s.uiLang);
   loadedSnapshot = JSON.stringify(collect());
 }
@@ -444,6 +504,7 @@ function collect() {
   out.ttsVoice = voiceStore.api.us;
   out.ttsVoiceUK = voiceStore.api.uk;
   out.ttsVoiceLangs = cleanLangs(voiceStore.api.langs);
+  out.ttsVoiceCatalog = cleanVoiceCatalog(apiVoiceCatalog);
   out.edgeVoice = voiceStore.edge.us;
   out.edgeVoiceUK = voiceStore.edge.uk;
   out.edgeVoiceLangs = cleanLangs(voiceStore.edge.langs);
@@ -461,6 +522,51 @@ function cleanLangs(map) {
     const key = canonicalLang(k);
     const v = String(map[k] || "").trim();
     if (key && v && SPEECH_KEYS.has(key)) out[key] = v;
+  }
+  return out;
+}
+
+// 保存接口返回的全部候选音色（按语言归类），供内容脚本自动检测语言后直接选用
+function cleanVoiceCatalog(map) {
+  const out = {};
+  if (!map || typeof map !== "object") return out;
+  for (const k of Object.keys(map)) {
+    const key = canonicalLang(k);
+    if (!key || !SPEECH_KEYS.has(key)) continue;
+    const list = Array.isArray(map[k]) ? map[k] : [];
+    const ids = [];
+    for (const v of list) {
+      const id = String(v || "").trim();
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+    if (ids.length) out[key] = ids;
+  }
+  return out;
+}
+
+function buildApiVoiceCatalog() {
+  const out = {};
+  const generic = [];
+  for (const e of apiEntries()) {
+    const key = voiceLangKey(e.id, e.lang);
+    if (key === "other") continue;
+    if (!key) {
+      // alloy/coral 这类无语言标记的音色常是多语种音色，作为各语言的兜底候选。
+      if (!generic.includes(e.id)) generic.push(e.id);
+      continue;
+    }
+    if (!SPEECH_KEYS.has(key)) continue;
+    if (!out[key]) out[key] = [];
+    if (!out[key].includes(e.id)) out[key].push(e.id);
+  }
+  if (generic.length) {
+    for (const l of SPEECH_LANGS) {
+      const key = l.key;
+      if (!out[key]) out[key] = [];
+      for (const id of generic) {
+        if (!out[key].includes(id)) out[key].push(id);
+      }
+    }
   }
   return out;
 }
@@ -958,7 +1064,18 @@ async function fetchVoices() {
   if (!voices.length) { voiceTip(ltT("接口没有返回音色列表，可手动填写音色名"), true); return; }
 
   apiVoices = voices;
+  apiVoiceCatalog = buildApiVoiceCatalog();
+  voiceCacheStale = false;
+  voiceCacheSig = voiceConfigSig(collect());
+  await writeVoiceCache(voices);
   setLangOptions("api");
+  // 自动检测会用到很多语言：拉取列表后为每个语言预选一个候选音色，
+  // 不然运行时只能退回英文音色，出现「按钮是日文、读出来是英文」。
+  for (const key of Object.keys(apiVoiceCatalog)) {
+    if (!voiceStore.api.langs[key] && apiVoiceCatalog[key].length) {
+      voiceStore.api.langs[key] = apiVoiceCatalog[key][0];
+    }
+  }
   const en = apiSplit("en");
   // 拉取成功后给空着的口音补一个默认项，避免还要手动挑一轮
   if (!voiceStore.api.us.trim() && en.usDefault) voiceStore.api.us = en.usDefault;
@@ -973,38 +1090,98 @@ async function fetchVoices() {
   }));
 }
 
-async function fetchModels() {
-  const s = await save();
-  status(ltT("正在读取模型列表…"));
-  const res = await new Promise((resolve) => {
-    chrome.runtime.sendMessage({ type: "listModels", settings: s }, (r) => {
+// 接口地址 / 发音模型 / Key 一改，缓存的列表就不能代表新接口了
+function invalidateVoiceCache() {
+  const sig = voiceConfigSig(collect());
+  if (sig === voiceCacheSig) return;
+  voiceCacheSig = sig;
+  const had = !!apiVoices || voiceCacheStale;
+  apiVoices = null;
+  apiVoiceCatalog = {};
+  voiceCacheStale = had;
+  if (had) {
+    if (currentSource() === "api") showSource("api", false);
+    voiceTip(ltT("接口配置已更改，请重新拉取音色列表"), true);
+  }
+  clearVoiceCache();
+  clearStoredVoiceCatalog();
+}
+
+function requestModels(settings, purpose) {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: "listModels", settings, purpose }, (r) => {
       resolve(chrome.runtime.lastError ? { error: chrome.runtime.lastError.message } : (r || {}));
     });
   });
-  if (res.error) { status(ltT("读取失败：{err}", { err: res.error }), true); return; }
-  const models = res.models || [];
-  if (!models.length) {
+}
+
+function fillModelList(sel, input, ids, current, overwrite) {
+  sel.innerHTML = "";
+  for (const id of ids) {
+    const opt = document.createElement("option");
+    opt.value = id;
+    opt.textContent = id;
+    sel.appendChild(opt);
+  }
+  sel.style.display = ids.length ? "block" : "none";
+  if (!ids.length) return "";
+  const picked = ids.includes(current) ? current : ids[0];
+  sel.value = picked;
+  // 翻译模型沿用旧行为（拉取后以列表为准）；发音模型保留用户手填的 ID。
+  if (overwrite || !String(current || "").trim()) input.value = picked;
+  return picked;
+}
+
+async function fetchModels(focus) {
+  const s = await save();
+  status(ltT("正在读取模型列表…"));
+  const base = String(s.endpoint || "").trim().replace(/\/+$/, "").toLowerCase();
+  const ttsBase = String(s.ttsEndpoint || "").trim().replace(/\/+$/, "").toLowerCase();
+  const separateTts = !!ttsBase && ttsBase !== base;
+
+  let chatRes = null;
+  let ttsRes = null;
+  if (focus === "tts" && separateTts) {
+    ttsRes = await requestModels(s, "speech");
+    chatRes = await requestModels(s, "chat");
+  } else {
+    chatRes = await requestModels(s, "chat");
+    if (separateTts) ttsRes = await requestModels(s, "speech");
+  }
+  if (chatRes.error) { status(ltT("读取失败：{err}", { err: chatRes.error }), true); return; }
+  const ttsErr = ttsRes && ttsRes.error ? ttsRes.error : "";
+  if (!ttsRes) ttsRes = chatRes;
+
+  const chatModels = chatRes.models || [];
+  const speechModels = ttsErr ? [] : (ttsRes.speechModels || []);
+  const pickedChat = fillModelList($("modelList"), $("model"), chatModels, s.model, true);
+  const pickedTts = fillModelList($("ttsModelList"), $("ttsModel"), speechModels, s.ttsModel, false);
+  invalidateVoiceCache();
+  const skipped = Math.max(0, (chatRes.all || []).length - chatModels.length - speechModels.length);
+
+  if (!chatModels.length && !speechModels.length) {
     status(ltT("接口通了，但模型列表是空的 —— 请确认模型服务已加载，且 /v1/models 返回模型列表"), true);
     return;
   }
-
-  const sel = $("modelList");
-  sel.innerHTML = "";
-  for (const m of models) {
-    const opt = document.createElement("option");
-    opt.value = m;
-    opt.textContent = m;
-    sel.appendChild(opt);
+  const parts = [];
+  if (chatModels.length) {
+    parts.push(ltT("{n} 个对话模型（{name}）", { n: chatModels.length, name: pickedChat }));
   }
-  sel.style.display = "block";
-  sel.value = models.includes(s.model) ? s.model : models[0];
-  $("model").value = sel.value;
-  const skipped = (res.all || []).length - models.length;
-  status(ltT("找到 {n} 个对话模型{skipped}，已选中 {name}，记得点保存", {
-    n: models.length,
-    skipped: skipped > 0 ? ltT("（已过滤 {m} 个向量/重排模型）", { m: skipped }) : "",
-    name: sel.value
-  }));
+  if (speechModels.length) {
+    parts.push(ltT("{n} 个发音模型（{name}）", {
+      n: speechModels.length,
+      name: $("ttsModel").value.trim() || pickedTts
+    }));
+  } else if (ttsErr) {
+    parts.push(ltT("发音模型拉取失败：{err}", { err: ttsErr }));
+  } else {
+    parts.push(ltT("没找到发音模型，可手填模型 ID"));
+  }
+  status(ltT("找到 {items}{skipped}，记得点保存", {
+    items: parts.join("、"),
+    skipped: skipped > 0 ? ltT("（已过滤 {m} 个其他类型模型）", { m: skipped }) : ""
+  }), !!ttsErr);
+  if (currentSource() === "api") updateVoiceState();
 }
 
 async function test() {
@@ -1289,7 +1466,8 @@ function autoPreview(opts) {
 
 $("save").addEventListener("click", save);
 $("test").addEventListener("click", test);
-$("fetchModels").addEventListener("click", fetchModels);
+$("fetchModels").addEventListener("click", () => fetchModels());
+$("fetchTtsModels").addEventListener("click", () => fetchModels("tts"));
 $("fetchVoices").addEventListener("click", fetchVoices);
 $("clear").addEventListener("click", () => {
   chrome.runtime.sendMessage({ type: "clearCache" }, () => {
@@ -1298,6 +1476,11 @@ $("clear").addEventListener("click", () => {
   });
 });
 $("modelList").addEventListener("change", (e) => { $("model").value = e.target.value; });
+$("ttsModelList").addEventListener("change", (e) => {
+  $("ttsModel").value = e.target.value;
+  invalidateVoiceCache();
+  updateVoiceState();
+});
 $("toggleKey").addEventListener("click", () => {
   const inp = $("apiKey");
   const show = inp.type === "password";
@@ -1334,8 +1517,25 @@ $("swapLang").addEventListener("click", () => {
 });
 
 document.querySelectorAll('input[name="speechSource"]').forEach((el) => {
-  el.addEventListener("change", () => { if (el.checked) showSource(el.value, true); });
+  el.addEventListener("change", () => {
+    if (!el.checked) return;
+    showSource(el.value, true);
+    if (el.value === "api") {
+      if (voiceCacheStale) voiceTip(ltT("接口配置已更改，请重新拉取音色列表"), true);
+      else if (apiVoices && apiVoices.length) {
+        voiceTip(ltT("已使用缓存的 {n} 个音色，配置未变无需重新拉取", { n: apiEntries().length }));
+      }
+    }
+  });
 });
+
+// 这些字段决定音色列表：一改就清缓存并提示重新拉取（未真正影响列表的改动会由签名过滤）
+for (const id of ["endpoint", "apiKey", "ttsEndpoint", "ttsModel", "ttsApiKey"]) {
+  const el = $(id);
+  if (!el) continue;
+  el.addEventListener("input", invalidateVoiceCache);
+  el.addEventListener("change", invalidateVoiceCache);
+}
 
 $("voiceLang").addEventListener("change", () => showSource(currentSource(), true));
 

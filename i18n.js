@@ -121,6 +121,8 @@ var LT_DEFAULTS = {
   ttsVoice: "",
   ttsVoiceUK: "",
   ttsVoiceLangs: {},
+  // 拉取音色列表时按语言保存候选，供自动检测到的语言选用，避免回退到英文音色
+  ttsVoiceCatalog: {},
   ttsApiKey: ""
 };
 
@@ -254,7 +256,12 @@ var LT_EN = {
     "Only used with the API voice source. Voices come entirely from the server: after “Fetch voice list” the language dropdown lists every language the API returned, and the voice dropdown only shows voices for that language. English is split into US/UK, other languages use one voice.",
   "发音模型": "Speech model",
   "OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts": "OpenAI-compatible /v1/audio/speech, e.g. tts-1 or gpt-4o-mini-tts",
+  "按 /v1/models 分类选择 TTS 模型，如 tts-1、gpt-4o-mini-tts；也可手填":
+    "Pick a TTS model from /v1/models, e.g. tts-1 or gpt-4o-mini-tts; you can also type an ID",
   "填写语音模型 ID": "Speech model ID",
+  "选择或手填发音模型 ID": "Pick or type a speech model ID",
+  "列表从 /v1/models 读取，按 OpenAI 模板区分对话与发音模型；发音接口另填地址时从该地址单独拉取。":
+    "The list comes from /v1/models, split into chat and speech models using the OpenAI model shape. If a separate speech endpoint is set, its own /v1/models is used.",
   "发音接口地址": "Speech endpoint",
   "留空沿用上面的接口地址": "Empty reuses the endpoint above",
   "https://你的接口地址/v1 或完整 /audio/speech": "https://your-endpoint/v1 or a full /audio/speech URL",
@@ -304,6 +311,10 @@ var LT_EN = {
   "接口没有返回音色列表，可手动填写音色名": "The API returned no voices; you can type a voice name manually",
   "已拉取 {n} 个音色：英文按美音/英音拆分，其他语言已加入上方「发音语言」下拉，记得点保存":
     "Fetched {n} voices: English is split into US/UK, other languages were added to the “Speech language” dropdown; remember to save",
+  "已使用缓存的 {n} 个音色，配置未变无需重新拉取":
+    "Using {n} cached voices; no need to fetch again while settings are unchanged",
+  "接口配置已更改，请重新拉取音色列表":
+    "API voice settings changed; fetch the voice list again",
   "正在读取模型列表…": "Loading models…",
   "读取失败：{err}": "Load failed: {err}",
   "接口通了，但模型列表是空的 —— 请确认模型服务已加载，且 /v1/models 返回模型列表":
@@ -480,6 +491,12 @@ var LT_EN = {
   "可在上方「发音语言」里切换": "you can switch above under “Speech language”",
   "找到 {n} 个对话模型{skipped}，已选中 {name}，记得点保存": "Found {n} chat models{skipped}; selected {name} — remember to save",
   "（已过滤 {m} 个向量/重排模型）": " ({m} embedding/rerank models filtered out)",
+  "找到 {items}{skipped}，记得点保存": "Found {items}{skipped} — remember to save",
+  "{n} 个对话模型（{name}）": "{n} chat models ({name})",
+  "{n} 个发音模型（{name}）": "{n} speech models ({name})",
+  "发音模型拉取失败：{err}": "Speech model fetch failed: {err}",
+  "没找到发音模型，可手填模型 ID": "No speech model found; you can type a model ID",
+  "（已过滤 {m} 个其他类型模型）": " ({m} other model types filtered out)",
   "接口发音还没选音色，先在下面点「拉取音色列表」": "No API voice selected yet; press “Fetch voice list” below",
   "接口发音还没选「{lang}」音色，先拉取音色列表": "No {lang} voice selected for API speech; fetch the voice list first",
   "接口发音没取到音频：{err}（可换一个音色）": "No audio from the API voice: {err} (try another voice)",

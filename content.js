@@ -51,7 +51,8 @@
     ttsModel: "",
     ttsVoice: "",
     ttsVoiceUK: "",
-    ttsVoiceLangs: {}
+    ttsVoiceLangs: {},
+    ttsVoiceCatalog: {}
   };
 
   // 与 options.js / background.js 保持一致的语言目录：
@@ -200,10 +201,10 @@
   // 判断文本是否属于某种文字系统；中文与日文共用汉字，用假名/谚文区分
   function matchesScript(text, script) {
     if (!script) return false;
-    if (script === "kana") return countScript(text, "kana") > 0;
+    if (script === "kana") return countScript(text, "kana") > 0 || countScript(text, "han") > 0;
     if (script === "han") {
-      return countScript(text, "han") > 0 && countScript(text, "kana") === 0 &&
-        countScript(text, "hangul") === 0;
+      const kana = countScript(text, "kana");
+      return countScript(text, "han") > 0 && (!kana || countScript(text, "hangul") > 0);
     }
     return countScript(text, script) > 0;
   }
@@ -217,28 +218,36 @@
   // langOverride 用于解析面板里的文字（那里是目标语言，而不是页面源语言）。
   function speechTagFor(text, langOverride) {
     const det = detectScript(text);
+    // 日文句子常含汉字：只看数量最多的文字系统会判成中文。假名/汉字混排且无谚文时，
+    // 即使汉字占多数也应判为日文，否则会把「日本語」读成中文。
+    const effectiveScript = (det === "han" && countScript(text, "kana") > 0 &&
+      countScript(text, "hangul") === 0) ? "kana" : det;
     if (langOverride) {
       const key = (langDefOf(langOverride) || {}).key || "";
       const script = scriptOfKey(key);
       if (key && script) {
         // 面板正文是目标语言；引用的其他文字（如中文解析里的英文单词）跟着实际文字走
         const same = script === "kana"
-          ? (det === "kana" || det === "han" || !det)
-          : (det === script || !det);
+          ? (effectiveScript === "kana" || effectiveScript === "han" || !effectiveScript)
+          : (effectiveScript === script || !effectiveScript);
         if (same) return LANG_TAGS[key] || "en-US";
-        return LANG_TAGS[KEY_BY_SCRIPT[det] || "en"] || "en-US";
+        return LANG_TAGS[KEY_BY_SCRIPT[effectiveScript] || "en"] || "en-US";
       }
     }
     const srcKey = (langDefOf(cfg.sourceLang) || {}).key || "";
     if (srcKey) {
       const s = scriptOfKey(srcKey);
-      if (!s || matchesScript(text, s)) return LANG_TAGS[srcKey] || "en-US";
+      // 源语言是中文但文本里有假名时，按实际文字读日文，不能被中文配置带偏。
+      const strongMismatch = s === "han" && countScript(text, "kana") > 0 &&
+        countScript(text, "hangul") === 0;
+      if (!strongMismatch && (!s || matchesScript(text, s))) return LANG_TAGS[srcKey] || "en-US";
       // 源语言是拉丁文字、但这段文字明显是中文/俄文等：按实际文字发音
-      if (s === "latin" && det && det !== "latin") {
-        return LANG_TAGS[KEY_BY_SCRIPT[det] || "en"] || "en-US";
+      if (s === "latin" && effectiveScript && effectiveScript !== "latin") {
+        return LANG_TAGS[KEY_BY_SCRIPT[effectiveScript] || "en"] || "en-US";
       }
     }
-    const key = (srcKey && scriptOfKey(srcKey) === det) ? srcKey : (KEY_BY_SCRIPT[det] || "en");
+    const key = (srcKey && scriptOfKey(srcKey) === effectiveScript)
+      ? srcKey : (KEY_BY_SCRIPT[effectiveScript] || "en");
     return LANG_TAGS[key] || "en-US";
   }
 
@@ -254,9 +263,7 @@
     return def ? def.name : (langOverride || cfg.sourceLang || "");
   }
 
-  // 发音按钮：英语分英音/美音，其他语言一个按钮
-  function pronChoices(text, langOverride) {
-    const tag = speechTagFor(text, langOverride);
+  function pronChoicesForTag(tag) {
     const key = speechKeyOf(tag) || "en";
     if (key === "en") {
       return [
@@ -271,6 +278,11 @@
       tag: LANG_TAGS[key] || tag,
       kind: "lang"
     }];
+  }
+
+  // 发音按钮：英语分英音/美音，其他语言一个按钮
+  function pronChoices(text, langOverride) {
+    return pronChoicesForTag(speechTagFor(text, langOverride));
   }
 
   // 发音按钮的悬浮提示：{name} · {voice}
@@ -511,7 +523,7 @@
         const vt = panel && panel.querySelector(".lt-voice-btn .lt-vt");
         if (vt) vt.textContent = voiceName(curVoiceId());
         if (next.voiceId === "api" && curView && curView.original) {
-          prefetchSpeech(curView.original);
+          prefetchSpeech(curView.original, curView.lang);
         }
       }
     });
@@ -1450,6 +1462,7 @@
         original: curView.original,
         reply: curView.reply,
         history: (curView.history || []).slice(),
+        langSrc: curView.langSrc,
         lang: curView.lang
       },
       askVisible: ask.style.display !== "none"
@@ -1578,7 +1591,7 @@
     ask.style.display = snap.askVisible ? "" : "none";
     curView = snap.view;
     lastLang = curView.lang || lastLang;
-    prefetchSpeech(curView.original);
+    prefetchSpeech(curView.original, curView.lang);
     input.disabled = false;
     input.value = "";
     askBtn.disabled = false;
@@ -2872,16 +2885,30 @@
     if (!String(cfg.ttsModel || "").trim()) return false;
     const langs = (cfg.ttsVoiceLangs && typeof cfg.ttsVoiceLangs === "object")
       ? Object.keys(cfg.ttsVoiceLangs).length : 0;
-    return !!String(cfg.ttsVoice || "").trim() || !!String(cfg.ttsVoiceUK || "").trim() || langs > 0;
+    const catalog = (cfg.ttsVoiceCatalog && typeof cfg.ttsVoiceCatalog === "object")
+      ? Object.keys(cfg.ttsVoiceCatalog).length : 0;
+    return !!String(cfg.ttsVoice || "").trim() || !!String(cfg.ttsVoiceUK || "").trim() || langs > 0 || catalog > 0;
   }
 
   function apiVoiceFor(lang) {
     const tag = String(lang || "").trim();
     const key = speechKeyOf(tag);
+    const map = (cfg.ttsVoiceLangs && typeof cfg.ttsVoiceLangs === "object") ? cfg.ttsVoiceLangs : {};
+    const catalog = (cfg.ttsVoiceCatalog && typeof cfg.ttsVoiceCatalog === "object") ? cfg.ttsVoiceCatalog : {};
     if (key && key !== "en") {
-      const map = (cfg.ttsVoiceLangs && typeof cfg.ttsVoiceLangs === "object") ? cfg.ttsVoiceLangs : {};
       const picked = String(map[key] || map[tag] || "").trim();
       if (picked) return picked;
+      // 设置页拉取过的候选音色按语言保存，自动检测时直接取该语言的第一个。
+      for (const k of [key, tag]) {
+        const list = catalog[k] || (k ? catalog[String(k).toLowerCase()] : null);
+        if (!Array.isArray(list)) continue;
+        for (const v of list) {
+          const id = String(v || "").trim();
+          if (id) return id;
+        }
+      }
+      // 没有该语言音色时返回空，禁止拿英文音色去读日文/中文。
+      return "";
     }
     const us = String(cfg.ttsVoice || "").trim();
     const uk = String(cfg.ttsVoiceUK || "").trim();
@@ -2912,14 +2939,55 @@
     return task;
   }
 
+  // 预取与翻译并行，但走空闲调度且单并发：翻译 / 解析 / 助手的即时请求优先，
+  // 预取只在浏览器空闲（或短暂延时）后逐条发送，不阻塞翻译链路。
+  const prefetchQueue = [];
+  const prefetchQueued = new Set();
+  let prefetchArmed = false;
+
+  function armPrefetch() {
+    if (prefetchArmed) return;
+    prefetchArmed = true;
+    const busy = running || explaining || chatBusy;
+    const run = () => { prefetchArmed = false; drainPrefetch(); };
+    if (window.requestIdleCallback) {
+      window.requestIdleCallback(run, { timeout: busy ? 3000 : 1500 });
+    } else {
+      setTimeout(run, busy ? 400 : 60);
+    }
+  }
+
+  function drainPrefetch() {
+    const job = prefetchQueue.shift();
+    if (!job) return;
+    prefetchQueued.delete(job.qkey);
+    // 一次只发一个 TTS 请求；完成后再调度下一个，避免和翻译争抢带宽。
+    apiAudioUrl(job.text, job.tag).catch(() => {  }).then(() => {
+      if (prefetchQueue.length) armPrefetch();
+    });
+  }
+
   function prefetchSpeech(text, langOverride) {
-    if (running || explaining || chatBusy) return;
     if (curVoiceId() !== "api" || !apiReady()) return;
     const t = String(text || "").trim().slice(0, SPEAK_MAX);
     if (!t || !/\p{L}/u.test(t)) return;
-    for (const p of pronChoices(t, langOverride)) {
-      apiAudioUrl(t, p.tag).catch(() => {  });
+    // 语言口径与译文的 sourceLang 一致：英文预热英音+美音，其他语言只预热一个。
+    const choices = pronChoices(t, langOverride);
+    const key = speechKeyOf(speechTagFor(t, langOverride));
+    const tags = key === "en" ? choices.map((c) => c.tag) : [choices[0].tag];
+    for (const tag of tags) {
+      if (!apiVoiceFor(tag)) continue;
+      const qkey = tag + "\u0000" + t;
+      if (prefetchQueued.has(qkey)) continue;
+      prefetchQueued.add(qkey);
+      prefetchQueue.push({ text: t, tag, qkey });
     }
+    // 快速划词时只保留最近的一批，避免堆积无用的 TTS 请求。
+    while (prefetchQueue.length > 12) {
+      const dropped = prefetchQueue.shift();
+      prefetchQueued.delete(dropped.qkey);
+    }
+    if (prefetchQueue.length) armPrefetch();
   }
 
   function fmtTime(sec) {
@@ -3177,7 +3245,20 @@
   function ttsAttempts(text, lang, voiceId) {
     const v = voiceOf(voiceId);
     const vName = voiceName(v.id);
-    if (v.api) return apiReady() ? [{ api: true, name: vName }] : [];
+    if (v.api) {
+      const key = speechKeyOf(lang);
+      if (!apiReady() || !apiVoiceFor(lang)) {
+        // 接口没有该语言音色时不能借用默认英文音色；改用该语言的 Edge 音色。
+        const def = key && key !== "en" ? LANG_BY_KEY.get(key) : null;
+        const edge = def ? edgeVoiceFor(lang) : "";
+        return edge ? [{
+          edge,
+          name: "Edge " + def.name,
+          note: ltT("接口发音没有「{lang}」音色，临时改用 Edge 发音", { lang: ltLangLabel(def.name) })
+        }] : [];
+      }
+      return [{ api: true, name: vName }];
+    }
     if (v.id !== "edge") return [];
     return [{ edge: edgeVoiceFor(lang), name: vName }];
   }
@@ -3212,10 +3293,12 @@
       if (useId !== "local") {
         const attempts = ttsAttempts(t, lang, useId);
         let failMsg = "";
+        let fallbackNote = "";
 
         for (const c of attempts) {
           if (seq !== speakSeq) return;
           try {
+            if (c.note) fallbackNote = c.note;
             const url = c.api ? await apiAudioUrl(t, lastLang) : await edgeAudioUrl(t, c.edge, lang);
             await playUrl(url, withRate, el);
             if (seq !== speakSeq) { try { (el || audioEl).pause(); } catch (e) {  } return; }
@@ -3232,9 +3315,11 @@
         }
         if (seq !== speakSeq) return;
         if (v.api) {
-          setStatus(failMsg || (apiReady()
-            ? ltT("「{voice}」没取到音频，已改用本机语音", { voice: want })
-            : ltT("「{voice}」还没配置好发音模型或音色，已改用本机语音", { voice: want })));
+          setStatus(fallbackNote
+            ? fallbackNote + "，也没取到音频，已改用本机语音"
+            : (failMsg || (apiReady()
+              ? ltT("「{voice}」没取到音频，已改用本机语音", { voice: want })
+              : ltT("「{voice}」还没配置好发音模型或音色，已改用本机语音", { voice: want }))));
         } else {
           setStatus(ltT("「{voice}」没取到音频，已改用本机语音", { voice: want }));
         }
@@ -3282,7 +3367,7 @@
 
     setStatus(ltT("音色已切到「{name}」，试听中…", { name: voiceName(id) }));
     const sample = curView && curView.original;
-    if (sample) prefetchSpeech(sample);
+    if (sample) prefetchSpeech(sample, (curView && curView.lang) || lastLang);
     clearTimeout(voiceTryTimer);
     if (sample) voiceTryTimer = setTimeout(() => {
       voiceTryTimer = null;
@@ -3482,14 +3567,19 @@
     const sub = panel.querySelector(".lt-sub");
     const askInput = panel.querySelector(".lt-ask input");
     const askBtn = panel.querySelector(".lt-ask-btn");
+    const speech = speechTagFor(text, langSrc);
+    // 统一语言口径：按钮、播放器、接口音色和本机音色都使用这次判定的语言，
+    // 不用面板缓存里的旧语言（源语言设置与当前文本不符时尤其容易读错）。
+    const choices = pronChoicesForTag(speech);
+    const speakLang = (choices.find((p) => p.kind === "us") || choices[0]).tag;
     curView = {
       original: String(text).trim(),
       reply: "",
       history: [],
       langSrc: langSrc || cfg.sourceLang,
-      lang: speechTagFor(text, langSrc)
+      lang: speakLang
     };
-    lastLang = curView.lang;
+    lastLang = speakLang;
 
     askInput.disabled = true;
     askBtn.disabled = true;
@@ -3500,6 +3590,8 @@
 
     explaining = true;
     cancelHover();
+    // 与解析请求并行发起预取；此时 explaining=true，队列会按低优先级空闲调度。
+    prefetchSpeech(text, speakLang);
     const t0 = Date.now();
 
     let streamMd = null;
@@ -3570,7 +3662,6 @@
     sub.textContent = (res.cached ? ltT("缓存 · ") : "") + secs + "s";
     askInput.disabled = false;
     askBtn.disabled = false;
-    prefetchSpeech(curView.original);
     rearmHover(150);
   }
 
@@ -3811,11 +3902,11 @@
     if (!t || t === prefetchedWord) return;
     prefetchedWord = t;
     const src = cfg.sourceLang;
+    // 词条查询与发音预取并行；预取走空闲队列，让 quickLook 请求先发出去。
     try {
-      send({ type: "quickLook", text: t, lang: cfg.targetLang, sourceLang: src })
-        .then((r) => { if (r && !r.error) prefetchSpeech(t, src); })
-        .catch(() => {  });
+      send({ type: "quickLook", text: t, lang: cfg.targetLang, sourceLang: src }).catch(() => {  });
     } catch (e) {  }
+    prefetchSpeech(t, src);
   }
 
   function showDot(x, y) {
@@ -3972,6 +4063,8 @@
     langSrc = langSrc || cfg.sourceLang;
     miniLangSrc = langSrc;
     const choices = pronChoices(word, langSrc);
+    const speakLang = (choices.find((p) => p.kind === "us") || choices[0]).tag;
+    lastLang = speakLang;
 
     const el = document.createElement("div");
     el.className = "lt-mini";
@@ -4044,8 +4137,7 @@
 
     // 词卡自动发音：卡片弹出后自动读一遍该词（设置页可关闭）；英语默认美音
     if (cfg.hoverSpeak && choices && choices.length) {
-      const auto = choices.find((p) => p.kind === "us") || choices[0];
-      try { speak(word, auto.tag, null, miniAudioEl()); } catch (e) {  }
+      try { speak(word, speakLang, null, miniAudioEl()); } catch (e) {  }
     }
 
     const paintMini = (txt) => {
