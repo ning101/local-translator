@@ -1678,4 +1678,20 @@
     background: transparent;
     color: #55638a;
   }
+  .lt-explain-head .lt-sub {
+    color: #8f8f87;
+  }
+  .lt-pron-btn.is-busy,
+  .lt-mini-pron-btn.is-busy {
+    background: #23324a;
+    border-color: #4a7bd6;
+    color: #a9c6ff;
+  }
+  .lt-ask button:hover:not(:disabled) {
+    background: #5590f5;
+  }
+  .lt-explain-body,
+  .lt-chat-body {
+    scrollbar-color: #3a3a35 transparent;
+  }
 }

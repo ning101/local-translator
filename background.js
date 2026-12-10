@@ -1,40 +1,7 @@
 // 与 content.js / options.js / popup.js 共用的界面语言表
 importScripts("i18n.js");
 
-const DEFAULTS = {
-  endpoint: "",
-  model: "",
-  apiKey: "",
-  maxTokens: 4096,
-  temperature: 0,
-  timeoutMs: 120000,
-  streamMode: "auto",
-  chunkChars: 6000,
-  concurrency: 0,
-  mode: "dual",
-  uiLang: "auto",
-  sourceLang: "英文",
-  targetLang: "中文",
-  extraRule: "",
-  selectionButton: true,
-  hoverExplain: false,
-  hoverSpeak: false,
-  speechSource: "online",
-  voiceId: "edge",
-  edgeVoice: "en-US-JennyNeural",
-  edgeVoiceUK: "",
-  edgeVoiceLangs: {},
-  localVoice: "",
-  localVoiceUK: "",
-  localVoiceLangs: {},
-  ttsRate: 1,
-  ttsEndpoint: "",
-  ttsModel: "",
-  ttsVoice: "",
-  ttsVoiceUK: "",
-  ttsVoiceLangs: {},
-  ttsApiKey: ""
-};
+const DEFAULTS = Object.assign({}, LT_DEFAULTS);
 
 // 提示词与界面文案的语言：跟随 settings.uiLang（auto 时取浏览器语言）
 function pLang(s) {
@@ -48,11 +15,7 @@ const LEGACY_EDGE_PRESETS = {
   "edge-deep": ["en-US-AndrewNeural", "en-GB-ThomasNeural"]
 };
 // 这几个英音音色已从 Edge 免费在线接口下架，继续用会合成不出音频，静默改回现役音色
-const DEAD_EDGE_VOICES = {
-  "en-GB-AlfieNeural": "en-GB-SoniaNeural",
-  "en-GB-ElliotNeural": "en-GB-SoniaNeural",
-  "en-GB-NoemiNeural": "en-GB-SoniaNeural"
-};
+const DEAD_EDGE_VOICES = LT_DEAD_EDGE_VOICES;
 
 // 与 options.js / content.js 保持一致的语言目录：
 // [key, 规范名称, 发音标签, 文字系统, 别名]。别名用于兼容旧配置和模型/接口返回的英文名。
@@ -468,7 +431,7 @@ function ensureConfig(s) {
   if (!String((s && s.model) || "").trim()) throw new Error(ltText(L, "请先在设置页填写模型名"));
 }
 
-const LOCAL_HOST_RE = /^https?:\/\/(127\.\d|localhost|\[::1\]|0\.0\.0\.0|10\.\d|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i;
+const LOCAL_HOST_RE = /^https?:\/\/(?:127(?:\.\d{1,3}){1,3}|localhost|\[::1\]|0\.0\.0\.0|10(?:\.\d{1,3}){1,3}|192\.168(?:\.\d{1,3}){1,2}|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){1,2})(?=$|[:/?#])/i;
 
 function shouldStream(s, hasDelta) {
   if (!hasDelta) return false;
@@ -712,20 +675,25 @@ async function callOnce(urls, userText, s, opt) {
         : postJSON(chatUrl, body, ctrl, s.apiKey);
     };
 
-    let activePlan = modelCompatCache.get(compatKey) || null;
-    let r1 = await send(activePlan);
-    let plan = slimPlan(r1, activePlan);
-    if (plan && !samePlan(plan, activePlan)) {
-      activePlan = plan;
-      modelCompatCache.set(compatKey, activePlan);
-      r1 = await send(activePlan);
-      const plan2 = slimPlan(r1, activePlan);
-      if (plan2 && !samePlan(plan2, activePlan)) {
-        activePlan = plan2;
+    // 兼容重试：同一个 onDelta 累积语义、缓存键与最多三次发送都保持原样
+    const sendWithCompat = async () => {
+      let activePlan = modelCompatCache.get(compatKey) || null;
+      let r1 = await send(activePlan);
+      let plan = slimPlan(r1, activePlan);
+      if (plan && !samePlan(plan, activePlan)) {
+        activePlan = plan;
         modelCompatCache.set(compatKey, activePlan);
         r1 = await send(activePlan);
+        const plan2 = slimPlan(r1, activePlan);
+        if (plan2 && !samePlan(plan2, activePlan)) {
+          activePlan = plan2;
+          modelCompatCache.set(compatKey, activePlan);
+          r1 = await send(activePlan);
+        }
       }
-    }
+      return { r1, activePlan };
+    };
+    const { r1, activePlan } = await sendWithCompat();
 
     if (!r1.res.ok) {
       const extra = looksLikeHtml(r1.raw)
@@ -797,6 +765,45 @@ function clipText(text, limit) {
   return { text: s.slice(0, limit), clipped: true };
 }
 
+// 以下小工具只搬运各处原有的表达式，返回值/字符串保持逐字一致
+async function resolveSettings(override) {
+  return Object.assign({}, await getSettings(), override || {});
+}
+
+function bytesToBase64(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function fetchFailure(e, timeoutMsg, connectMsg) {
+  return new Error((e && e.name === "AbortError") ? timeoutMsg : connectMsg);
+}
+
+function cacheKey(prefix, parts) {
+  return sha(prefix + parts.join("|"));
+}
+
+function promptContext(sourceLang, L) {
+  const en = L === "en";
+  const src = sourceName(sourceLang, L);
+  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
+  return { en, src, srcHint };
+}
+
+function historyTurns(history, retry, maxA, baseLen, budget) {
+  const turns = (Array.isArray(history) ? history.slice(-(retry ? 4 : 8)) : [])
+    .map((t) => ({
+      q: String((t && t.q) || "").trim(),
+      a: String((t && t.a) || "").trim().slice(0, maxA)
+    }))
+    .filter((t) => t.q);
+  while (turns.length && baseLen + turns.reduce((n, t) => n + t.q.length + t.a.length, 0) > budget) turns.shift();
+  return turns;
+}
+
 function extraRuleLine(settings, L) {
   const r = String((settings && settings.extraRule) || "").trim();
   if (!r) return "";
@@ -826,10 +833,8 @@ function plainText(reply) {
 
 function buildPrompt(texts, sourceLang, targetLang, extraRule, mode, pageTitle, L) {
   const n = texts.length;
-  const en = L === "en";
-  const src = sourceName(sourceLang, L);
+  const { en, srcHint } = promptContext(sourceLang, L);
   const target = targetName(targetLang, L);
-  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   const hasPair = texts.some((t) => String(t).indexOf("〔") >= 0);
   const hasAtom = texts.some((t) => String(t).indexOf("〘") >= 0);
   const title = pageTitle ? String(pageTitle).trim().slice(0, 60) : "";
@@ -882,9 +887,7 @@ function buildPrompt(texts, sourceLang, targetLang, extraRule, mode, pageTitle, 
 }
 
 function buildPlainPrompt(text, sourceLang, targetLang, extraRule, L) {
-  const en = L === "en";
-  const src = sourceName(sourceLang, L);
-  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
+  const { en, srcHint } = promptContext(sourceLang, L);
   if (en) {
     return "Translate the following " + (srcHint ? srcHint + " " : "") + "text into " + targetName(targetLang, L) +
       ". Output only the translated line, with no numbering, explanation or code fences." +
@@ -1078,7 +1081,7 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
   const rule = extraRule || s.extraRule || "";
   const prefix = "tr5|" + s.model + "|" + srcName + "|" + langName + "|" + rule + "|";
 
-  const cacheKeys = await Promise.all(texts.map((t) => sha(prefix + t)));
+  const cacheKeys = await Promise.all(texts.map((t) => cacheKey(prefix, [t])));
   const hits = await cacheGetMany(cacheKeys);
 
   const results = new Array(texts.length).fill(null);
@@ -1298,9 +1301,8 @@ function ensureEdgeUaRule() {
   return edgeUaRulePromise;
 }
 
-ensureEdgeUaRule();
-try { chrome.runtime.onInstalled.addListener(() => ensureEdgeUaRule()); } catch (e) {  }
-try { chrome.runtime.onStartup.addListener(() => ensureEdgeUaRule()); } catch (e) {  }
+// 规则只在真正使用 Edge 发音时安装，避免开机后就把所有访问该域名的 WebSocket
+// （包括普通网页自己的连接）都改成 Edge UA。
 
 const EDGE_TOKEN_PREFIX = "Copyright (C) Microsoft Corporation. All rights reserved.";
 const EDGE_COEFFICIENTS = [
@@ -1390,13 +1392,13 @@ async function edgeSecGec() {
 }
 
 function edgeSsml(text, voice, lang) {
-  const esc = String(text).replace(/[<>&"']/g, (c) => (
+  const esc = (v) => String(v == null ? "" : v).replace(/[<>&"']/g, (c) => (
     { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]
   ));
   return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" ' +
-    'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="' + lang + '">' +
-    '<voice name="' + voice + '"><prosody rate="default" pitch="default" volume="default">' +
-    esc + "</prosody></voice></speak>";
+    'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="' + esc(lang) + '">' +
+    '<voice name="' + esc(voice) + '"><prosody rate="default" pitch="default" volume="default">' +
+    esc(text) + "</prosody></voice></speak>";
 }
 
 function edgeRandomId() {
@@ -1426,6 +1428,7 @@ function edgeConnect() {
   if (edgeWs && edgeWs.readyState === 1) return Promise.resolve(edgeWs);
   if (edgeConnecting) return edgeConnecting;
   edgeConnecting = (async () => {
+    await ensureEdgeUaRule();
     const gec = await edgeSecGec();
     const url = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1" +
       "?TrustedClientToken=" + EDGE_TRUSTED_TOKEN +
@@ -1529,11 +1532,7 @@ async function edgeTTS(text, voice, lang) {
       !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) {
     throw new Error("Edge 返回的不是音频");
   }
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  }
-  return { b64: btoa(bin), type: "audio/mpeg", bytes: bytes.length };
+  return { b64: bytesToBase64(bytes), type: "audio/mpeg", bytes: bytes.length };
 }
 
 function audioTypeOf(bytes, contentType) {
@@ -1550,7 +1549,7 @@ function audioTypeOf(bytes, contentType) {
   return "";
 }
 
-function speechError(status, buf) {
+function speechError(status, buf, L) {
   let text = "";
   try { text = new TextDecoder().decode(buf); } catch (e) {  }
   let msg = text;
@@ -1560,7 +1559,7 @@ function speechError(status, buf) {
   } catch (e) {  }
   msg = String(msg || "").trim().slice(0, 300);
   const head = status && !/^2/.test(String(status)) ? "发音接口 " + status + "：" : "";
-  return head + (msg || "接口没有返回音频") + statusHint(status);
+  return head + (msg || "接口没有返回音频") + statusHint(status, L);
 }
 
 // 语言标签 → 设置页存的「翻译支持语言」key（zh-TW 与 zh 分开存）
@@ -1577,7 +1576,8 @@ function speechLangKey(lang) {
 }
 
 async function speechTTS(text, lang, settings) {
-  const s = Object.assign({}, await getSettings(), settings || {});
+  const s = await resolveSettings(settings);
+  const L = pLang(s);
   const t = String(text || "").trim().slice(0, 2000);
   if (!t) throw new Error("没有要朗读的文本");
   const model = String(s.ttsModel || "").trim();
@@ -1616,17 +1616,16 @@ async function speechTTS(text, lang, settings) {
       signal: ctrl.signal
     });
   } catch (e) {
-    if (e && e.name === "AbortError") throw new Error("发音请求超时（30 秒）");
-    throw new Error("连不上 " + url + "。请检查发音接口地址和服务端状态");
+    throw fetchFailure(e, "发音请求超时（30 秒）", "连不上 " + url + "。请检查发音接口地址和服务端状态");
   } finally {
     clearTimeout(timer);
   }
 
   const buf = await res.arrayBuffer().catch(() => new ArrayBuffer(0));
   const bytes = new Uint8Array(buf);
-  if (!res.ok) throw new Error(speechError(res.status, bytes));
+  if (!res.ok) throw new Error(speechError(res.status, bytes, L));
   const type = audioTypeOf(bytes, res.headers.get("Content-Type"));
-  if (!bytes.length) throw new Error(speechError(res.status, bytes));
+  if (!bytes.length) throw new Error(speechError(res.status, bytes, L));
   if (!type) {
     let rawText = "";
     try { rawText = new TextDecoder().decode(bytes); } catch (e) {  }
@@ -1635,14 +1634,10 @@ async function speechTTS(text, lang, settings) {
       throw new Error("发音接口返回的是网页，不是音频（状态 " + res.status +
         "）。请检查发音接口地址是否指向 /v1/audio/speech");
     }
-    throw new Error(speechError(res.status, bytes) || "发音接口返回的不是音频");
+    throw new Error(speechError(res.status, bytes, L) || "发音接口返回的不是音频");
   }
 
-  let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-  }
-  return { b64: btoa(bin), type, bytes: bytes.length };
+  return { b64: bytesToBase64(bytes), type, bytes: bytes.length };
 }
 
 // 只把接口真正返回的音色带给页面；页面再按语言/口音自动分到美音、英音下拉。
@@ -1727,7 +1722,7 @@ function voiceListUrls(endpoint, model) {
 }
 
 async function listVoices(settings) {
-  const s = Object.assign({}, await getSettings(), settings || {});
+  const s = await resolveSettings(settings);
   const model = String(s.ttsModel || "").trim();
   if (!model) throw new Error("请先在设置页填写发音模型");
   const ep = String(s.ttsEndpoint || s.endpoint || "").trim();
@@ -1746,13 +1741,13 @@ async function listVoices(settings) {
       });
       raw = await res.text().catch(() => "");
     } catch (e) {
-      lastErr = e && e.name === "AbortError" ? "请求超时" : ("连不上 " + url);
+      lastErr = fetchFailure(e, "请求超时", "连不上 " + url).message;
       continue;
     } finally {
       clearTimeout(timer);
     }
     if (res.status === 401 || res.status === 403) {
-      throw new Error("语音接口鉴权失败（" + res.status + "）。请检查发音 API Key" + statusHint(res.status));
+      throw new Error("语音接口鉴权失败（" + res.status + "）。请检查发音 API Key" + statusHint(res.status, pLang(s)));
     }
     if (!res.ok) {
       lastErr = "HTTP " + res.status;
@@ -1791,8 +1786,7 @@ async function listModels(settings) {
   try {
     res = await fetch(url, { headers: { Authorization: authHeader(s.apiKey) }, signal: ctrl.signal });
   } catch (e) {
-    if (e && e.name === "AbortError") throw new Error("拉取模型列表超时（15 秒）");
-    throw new Error("连不上 " + url + "。请检查设置里的接口地址和服务端状态");
+    throw fetchFailure(e, "拉取模型列表超时（15 秒）", "连不上 " + url + "。请检查设置里的接口地址和服务端状态");
   } finally {
     clearTimeout(timer);
   }
@@ -1803,7 +1797,7 @@ async function listModels(settings) {
       "请检查接口地址、鉴权配置与服务端日志");
   }
   if (!res.ok) {
-    throw new Error("HTTP " + res.status + " —— " + url + statusHint(res.status));
+    throw new Error("HTTP " + res.status + " —— " + url + statusHint(res.status, pLang(s)));
   }
   let data;
   try { data = JSON.parse(raw); } catch (e) {
@@ -1849,6 +1843,43 @@ function sectionsOk(reply, word) {
   return hit >= (word ? 3 : 2);
 }
 
+function repeatedChunk(text, minChars, threshold) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (s.length < minChars) return "";
+  for (let size = 4; size <= 40; size++) {
+    for (let start = 0; start + size * 3 <= s.length; start++) {
+      const chunk = s.slice(start, start + size);
+      let count = 1;
+      while (start + size * (count + 1) <= s.length && s.slice(start + size * count, start + size * (count + 1)) === chunk) count++;
+      if (count >= threshold && chunk.length >= 12) return chunk;
+      if (count >= threshold + 2 && chunk.length >= 4) return chunk;
+    }
+  }
+  return "";
+}
+
+// 流式增量可能停在半句话上，结尾未凑满一份时不能算重复
+function repeatedTail(text, minChars, threshold) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  const unit = repeatedChunk(s, minChars, threshold);
+  if (!unit) return false;
+  const at = s.lastIndexOf(unit);
+  return at >= 0 && at + unit.length > s.length - unit.length;
+}
+
+// 用于流式提前中止：只看增量开头，避免长回复里恰好出现一个短重复就误杀
+function streamLooping(text) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (s.length < 120) return false;
+  return repeatedTail(s.slice(0, 600), 120, 5);
+}
+
+// 用于最终校验与缓存：扫描整段，短词重复也算退化输出
+function replyLooping(text) {
+  const s = String(text || "");
+  return repeatedTail(s, 60, 3) || /(?:^|\n)(.{8,80}?)(\1\s*){5,}/u.test(s);
+}
+
 function stripThinkLive(text) {
   const s = stripThink(text);
   return s.replace(/<(?:think|thought|reasoning)[\s\S]*$/i, "").trim();
@@ -1861,13 +1892,11 @@ function explainSystem(L) {
 }
 
 function explainPromptFor(t, target, clipped, sourceLang, L) {
-  const en = L === "en";
+  const { en, src, srcHint } = promptContext(sourceLang, L);
   const note = clipped
     ? (en ? "(The source was long; only the first 2000 characters are provided, so explain only what is visible.)\n"
           : "（原文较长，只提供了前 2000 个字符；只解析可见部分。）\n")
     : "";
-  const src = sourceName(sourceLang, L);
-  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   const cnHdr = isChineseTarget(target);
   const langConstraint = cnHdr ? "" : (en
     ? "Every section heading, body text, gloss and example translation must be in " + target +
@@ -1892,8 +1921,8 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
         "[Synonyms] 1–2 easily confused words with the difference; write none if there is none.\n" +
         "[Collocations] 2–5 genuinely common collocations with a " + target + " gloss.\n" +
         "[Examples] 2 idiomatic example sentences with " + target + " translations.\n" +
-        "Keep it compact, under 1200 characters.\n\n" + example +
-        "Word:\n" + t
+        "Keep it compact, under 1200 characters. Never repeat a word, phrase or sentence; if you have nothing new to add, stop the current section and continue with the next.\n\n" +
+        "Word:\n" + t + "\n\n" + example
       : "讲解这个" + wordLang + "单词，全部用" + target + "，不要开场白和结尾。\n" + langConstraint +
         "严格按五节输出：" + headers + "\n\n" +
         "【释义】第一行放「/音标/ 词性. 1–2个最常用义项」（拿不准就省略音标，多词性用分号隔开）；空一行写 2–4 句核心含义、常见译法与适用场景；需要时按实际展开易混点与语体。\n" +
@@ -1901,8 +1930,8 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
         "【近义词】1–2 个最易混词及区别；没有就写无。\n" +
         "【搭配】2–5 个真实高频搭配，配" + target + "释义。\n" +
         "【例句】2 句地道例句，配" + target + "译文。\n" +
-        "输出紧凑，控制在 1200 字以内。\n\n" + example +
-        "单词：\n" + t
+        "输出紧凑，控制在 1200 字以内。严禁重复任何单词、短语或句子；没有新内容就立刻结束当前小节，进入下一节。\n\n" +
+        "单词：\n" + t + "\n\n" + example
     );
   }
   const headers = cnHdr
@@ -1922,8 +1951,8 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
       "[Key Expressions] At most 8 fixed phrases, idioms or idiomatic expressions that actually appear in the source (“expression — meaning — when to use”); do not list single common words.\n" +
       "[Nuances] Only 1–2 of the most easily misunderstood grammar, reference or context points.\n" +
       "[Structure] 1–2 lines on the main clause, clause relations or sentence links.\n" +
-      "Keep it compact, under 1600 characters.\n\n" + example +
-      "Source:\n" + t
+      "Keep it compact, under 1600 characters. Never repeat a word, phrase or sentence.\n\n" +
+      "Source:\n" + t + "\n\n" + example
     : "解析下面这段" + srcHint + "内容，用" + target + "讲解，不要开场白和结尾。\n" + langConstraint +
       "严格按四节输出（## 加空格）：" + headers + "\n\n" +
       "【译文】像" + target + "母语者一样自然流畅地表达原意，彻底去除翻译腔：按" + target + "语序重组长句、适当断句，" +
@@ -1932,38 +1961,41 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
       "【重要表达】最多 8 条原文中真实出现的固定搭配、习语或地道表达（「表达 — 意思 — 场合」），不要罗列单个常见词。\n" +
       "【难点】只讲 1–2 处最易误解的语法、指代或语境难点。\n" +
       "【结构】1–2 行说清主干、从句关系或句间衔接。\n" +
-      "输出紧凑，控制在 1600 字以内。\n\n" + example +
-      "原文：\n" + t
+      "输出紧凑，控制在 1600 字以内。严禁重复任何单词、短语或句子。\n\n" +
+      "原文：\n" + t + "\n\n" + example
   );
 }
 
-function explainCompactPrompt(t, target, clipped, sourceLang, L) {
-  const en = L === "en";
+function explainCompactPrompt(t, target, clipped, sourceLang, L, antiLoop) {
+  const { en, src, srcHint } = promptContext(sourceLang, L);
   const note = clipped
     ? (en ? "(Only the first 2000 characters of the source are used; explain only what is visible.)\n"
           : "（原文只取前 2000 个字符，只解析可见部分。）\n")
     : "";
-  const src = sourceName(sourceLang, L);
-  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   const cnHdr = isChineseTarget(target);
   const langConstraint = cnHdr ? "" : (en
     ? " Every section heading and the body must be in " + target + " (the English section names below only indicate the meaning)."
     : " 所有小节标题与正文都必须使用" + target + "（下面的英文小节名只表示含义）。");
   const wordLang = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
+  const anti = antiLoop
+    ? (en
+      ? " Never repeat a word, phrase or sentence; if you have nothing new to add, stop the current section and continue with the next. Keep each section to at most two sentences."
+      : " 严禁重复任何单词、短语或句子；没有新内容就立刻结束当前小节，进入下一节。每节最多两句。")
+    : "";
   if (isSingleWord(t)) {
     const h = cnHdr
       ? "## 释义\n（音标+词性+义项；2–3 句总述）\n## 记忆\n（40字以内）\n## 近义词\n（最多1个）\n## 搭配\n（最多3条）\n## 例句\n（2句配" + target + "译文）"
       : "## Meaning\n## Memory\n## Synonyms\n## Collocations\n## Examples";
     return note + (en
-      ? "Explain this " + (wordLang ? wordLang + " " : "") + "word in " + target + ", compactly, in five sections, no preamble:" + langConstraint + "\n" + h + "\n\nWord:\n" + t
-      : "讲解这个" + wordLang + "单词，用" + target + "，紧凑输出五节，不要开场白：" + langConstraint + "\n" + h + "\n\n单词：\n" + t);
+      ? "Explain this " + (wordLang ? wordLang + " " : "") + "word in " + target + ", compactly, in five sections, no preamble:" + langConstraint + anti + "\n" + h + "\n\nWord:\n" + t
+      : "讲解这个" + wordLang + "单词，用" + target + "，紧凑输出五节，不要开场白：" + langConstraint + anti + "\n" + h + "\n\n单词：\n" + t);
   }
   const h = cnHdr
     ? "## 译文\n（自然地道、" + target + "母语表达，去翻译腔、按" + target + "语序重组长句）\n## 重要表达\n## 难点\n## 结构"
     : "## Translation\n(natural idiomatic " + target + ", avoid literal word-for-word translation and stiff passives)\n## Key Expressions\n## Nuances\n## Structure";
   return note + (en
-    ? "Analyse the following " + (srcHint ? srcHint + " " : "") + "passage in " + target + ", compactly, in four sections, no preamble:" + langConstraint + "\n" + h + "\n\nSource:\n" + t
-    : "解析下面" + srcHint + "内容，用" + target + "，紧凑输出四节，不要开场白：" + langConstraint + "\n" + h + "\n\n原文：\n" + t);
+    ? "Analyse the following " + (srcHint ? srcHint + " " : "") + "passage in " + target + ", compactly, in four sections, no preamble:" + langConstraint + anti + "\n" + h + "\n\nSource:\n" + t
+    : "解析下面" + srcHint + "内容，用" + target + "，紧凑输出四节，不要开场白：" + langConstraint + anti + "\n" + h + "\n\n原文：\n" + t);
 }
 
 async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) {
@@ -1978,10 +2010,12 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   const t = clipped.text;
   if (!t) return { text: "" };
   const word = isSingleWord(t);
-  const ck = await sha("exp24|" + L + "|" + s.model + "|" + src + "|" + target + "|" + t);
+  // 键里必须包含会改变 system 提示词的设置，否则改了规则仍命中旧缓存
+  const ck = await cacheKey("exp25|", [L, s.model, src, target,
+    String(s.extraRule || ""), String(s.temperature), t]);
   const hit = await cacheGet(ck);
   if (hit && String(hit).trim()) {
-    return { text: String(hit), cached: true, inputTruncated: clipped.clipped };
+    if (!replyLooping(hit)) return { text: String(hit), cached: true, inputTruncated: clipped.clipped };
   }
 
   const mt = Math.max(word ? 1600 : 2000, Math.min(6000, Number(s.maxTokens) || 0));
@@ -1989,43 +2023,82 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
     const view = stripThinkLive(acc);
     if (view) onDelta(view);
   });
-  const signalRetry = () => {
-    if (onDelta) { try { onDelta("", { retry: true }); } catch (e) {  } }
+  const signalRetry = (reason) => {
+    if (onDelta) { try { onDelta("", { retry: true, reason }); } catch (e) {  } }
   };
 
-  let r = await callModelMeta(explainPromptFor(t, pTarget, clipped.clipped, pSrc, L), s, {
-    system: sys, maxTokens: mt, onDelta: onDelta ? push : null, signal, noThink: true
-  });
+  const loopCtrl = new AbortController();
+  const forwardAbort = () => loopCtrl.abort();
+  if (signal) {
+    if (signal.aborted) loopCtrl.abort();
+    else signal.addEventListener("abort", forwardAbort, { once: true });
+  }
+  const call = (prompt, maxTokens, checkLoop) => {
+    let loopAborted = false;
+    const localCtrl = new AbortController();
+    const onOuterAbort = () => localCtrl.abort();
+    if (loopCtrl.signal.aborted) localCtrl.abort();
+    else loopCtrl.signal.addEventListener("abort", onOuterAbort, { once: true });
+    const delta = onDelta ? (acc) => {
+      push(acc);
+      if (checkLoop && streamLooping(stripThinkLive(acc))) {
+        loopAborted = true;
+        localCtrl.abort();
+      }
+    } : null;
+    return callModelMeta(prompt, s, {
+      system: sys, maxTokens, onDelta: delta, signal: localCtrl.signal, noThink: true
+    }).then((res) => {
+      if (loopAborted) return { loop: true };
+      return res;
+    }).catch((e) => {
+      if (loopAborted && (!signal || !signal.aborted)) return { loop: true };
+      throw e;
+    }).finally(() => {
+      loopCtrl.signal.removeEventListener("abort", onOuterAbort);
+    });
+  };
+
+  let r = await call(explainPromptFor(t, pTarget, clipped.clipped, pSrc, L), mt, true);
+  let looping = !!r.loop;
   let reply = r.text || "";
   let truncated = !!r.truncated;
 
-  if (!truncated && (!reply.trim() || reply.trim().length < 20 || !sectionsOk(reply, word))) {
+  const needsRetry = () => !reply.trim() || reply.trim().length < 20 || !sectionsOk(reply, word) || replyLooping(reply);
+  if (!truncated && !looping && needsRetry()) {
     signalRetry();
-    const r2 = await callModelMeta(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L), s, {
-      system: sys, maxTokens: mt, signal, noThink: true
-    });
-    reply = r2.text || "";
-    truncated = !!r2.truncated;
+    r = await call(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L, true), mt, true);
+    looping = !!r.loop;
+    reply = r.text || "";
+    truncated = !!r.truncated;
   }
 
-  if (truncated) {
+  if (truncated && !looping) {
     const mt2 = Math.min(8192, Math.max(mt + 800, Math.round(mt * 1.25)));
     signalRetry();
-    const r3 = await callModelMeta(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L), s, {
-      system: sys, maxTokens: mt2, signal, noThink: true
-    });
-    if (r3.text && r3.text.trim()) {
-      reply = r3.text;
-      truncated = !!r3.truncated;
+    r = await call(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L, true), mt2, false);
+    looping = !!r.loop;
+    if (r.text && r.text.trim()) {
+      reply = r.text;
+      truncated = !!r.truncated;
     }
   }
 
-  if (reply.trim() && !truncated && sectionsOk(reply, word)) await cacheSet(ck, reply);
-  return { text: reply, cached: false, truncated, inputTruncated: clipped.clipped };
-}
+  if (looping || replyLooping(reply)) {
+    signalRetry("loop");
+    try {
+      r = await call(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L, true), mt, false);
+      reply = r.text || "";
+      truncated = !!r.truncated;
+    } catch (e) {
+      reply = "";
+    }
+  }
 
-async function explain(text, lang, settings, onDelta, sourceLang) {
-  return explainAnswer(text, lang, settings, onDelta || null, sourceLang);
+  if (replyLooping(reply)) reply = "";
+  if (reply.trim() && !truncated && !replyLooping(reply) && sectionsOk(reply, word)) await cacheSet(ck, reply);
+  if (signal) signal.removeEventListener("abort", forwardAbort);
+  return { text: reply, cached: false, truncated, looping: looping || replyLooping(reply), inputTruncated: clipped.clipped };
 }
 
 function quickSystem(L) {
@@ -2035,10 +2108,8 @@ function quickSystem(L) {
 }
 
 function cardPromptFor(w, target, sourceLang, L) {
-  const en = L === "en";
+  const { en, srcHint } = promptContext(sourceLang, L);
   const t = targetName(target, L);
-  const src = sourceName(sourceLang, L);
-  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   const cn = isChineseTarget(t);
   const example = cn
     ? (en ? "Format example:\n" : "格式示例：\n") +
@@ -2069,10 +2140,8 @@ function cardPromptFor(w, target, sourceLang, L) {
 }
 
 function cardRetryPrompt(w, target, sourceLang, L) {
-  const en = L === "en";
+  const { en, srcHint } = promptContext(sourceLang, L);
   const t = targetName(target, L);
-  const src = sourceName(sourceLang, L);
-  const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   if (en) {
     return "Output two lines for the " + (srcHint ? srcHint + " " : "") + "word “" + w + "”, keeping the prefixes exactly:\n" +
       "义 part of speech. short definition (at most 2 senses, in " + t + ")\n" +
@@ -2098,7 +2167,8 @@ async function quickAnswer(text, lang, settings, onDelta, sourceLang) {
   const w = String(text || "").trim().slice(0, 40);
   if (!w) return { text: "" };
 
-  const ck = await sha("qk9|" + L + "|" + s.model + "|" + src + "|" + target + "|" + w);
+  const ck = await cacheKey("qk10|", [L, s.model, src, target,
+    String(s.extraRule || ""), String(s.temperature), w]);
   const hit = await cacheGet(ck);
   if (hit && String(hit).trim()) return { text: sanitizeQuick(hit, target), cached: true };
 
@@ -2231,7 +2301,7 @@ async function answerStream(kind, text, lang, s, onDelta, extra) {
 
 chrome.runtime.onConnect.addListener((port) => {
   if (!port || port.name !== "lt-stream") return;
-  if (port.sender && port.sender.id && port.sender.id !== chrome.runtime.id) {
+  if (!port.sender || port.sender.id !== chrome.runtime.id) {
     try { port.disconnect(); } catch (e) {  }
     return;
   }
@@ -2272,7 +2342,7 @@ chrome.runtime.onConnect.addListener((port) => {
       try {
         const s = await getSettings();
         const res = await answerStream(k, msg && msg.text, msg && msg.lang, s, (partial, meta) => {
-          post({ kind: k, text: partial, streaming: true, retry: !!(meta && meta.retry) });
+          post({ kind: k, text: partial, streaming: true, retry: !!(meta && meta.retry), reason: (meta && meta.reason) || "" });
         }, {
           original: msg && msg.original,
           lastReply: msg && msg.lastReply,
@@ -2289,6 +2359,7 @@ chrome.runtime.onConnect.addListener((port) => {
             text: res.text || "",
             cached: !!res.cached,
             truncated: !!res.truncated,
+            looping: !!res.looping,
             inputTruncated: !!res.inputTruncated
           });
         }
@@ -2316,16 +2387,8 @@ function askRequest(original, lastReply, question, target, history, retry, extra
   const orig = clipText(original, retry ? 1200 : 1600);
   const prev = clipText(lastReply, retry ? 1800 : 3200);
   const q = clipText(question, retry ? 1200 : 2000);
-  const turns = (Array.isArray(history) ? history.slice(-(retry ? 4 : 8)) : [])
-    .map((t) => ({
-      q: String((t && t.q) || "").trim(),
-      a: String((t && t.a) || "").trim().slice(0, retry ? 300 : 500)
-    }))
-    .filter((t) => t.q);
-  const size = () => orig.text.length + prev.text.length + q.text.length +
-    turns.reduce((n, t) => n + t.q.length + t.a.length, 0);
-  const budget = retry ? 6000 : 9000;
-  while (turns.length && size() > budget) turns.shift();
+  const turns = historyTurns(history, retry, retry ? 300 : 500,
+    orig.text.length + prev.text.length + q.text.length, retry ? 6000 : 9000);
 
   const cut = en ? " (truncated)" : "（已截断）";
   const messages = [{ role: "system", content: askTargetSystem(target, extraRule, L) }];
@@ -2422,15 +2485,8 @@ function chatRequest(question, sourceLang, target, history, page, style, retry, 
   const en = L === "en";
   const q = clipText(question, retry ? 1200 : 4000);
   const ctx = clipText(page, 300);
-  const turns = (Array.isArray(history) ? history.slice(-(retry ? 4 : 8)) : [])
-    .map((t) => ({
-      q: String((t && t.q) || "").trim(),
-      a: String((t && t.a) || "").trim().slice(0, retry ? 300 : 700)
-    }))
-    .filter((t) => t.q);
-  const size = () => q.text.length + ctx.text.length +
-    turns.reduce((n, t) => n + t.q.length + t.a.length, 0);
-  while (turns.length && size() > (retry ? 5000 : 8000)) turns.shift();
+  const turns = historyTurns(history, retry, retry ? 300 : 700,
+    q.text.length + ctx.text.length, retry ? 5000 : 8000);
 
   const messages = [{ role: "system", content: chatTargetSystem(sourceLang, target, style, extraRule, L) }];
   if (ctx.text) {
@@ -2485,14 +2541,19 @@ async function chatAnswer(question, lang, settings, history, page, style, onDelt
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (sender && sender.id && sender.id !== chrome.runtime.id) return false;
+  if (!sender || sender.id !== chrome.runtime.id) return false;
   if (!msg || typeof msg !== "object") { sendResponse({ error: "invalid message" }); return false; }
+  // 只有扩展自己的页面（选项页 / 弹窗）可以带 settings 覆盖后台配置；
+  // 内容脚本运行在网页中，不得用它把请求指向任意地址，否则后台会变成内网探测代理。
+  // 不能用 sender.tab 判断：选项页同样在标签页里，也带 tab。
+  const ownPage = String(sender.url || "").startsWith(chrome.runtime.getURL(""));
+  const settingsOverride = ownPage ? msg.settings : undefined;
   (async () => {
     try {
       if (msg.type === "translate") {
         sendResponse(await translateBatch(msg.texts, msg.lang, msg.extraRule, null, msg.sourceLang, msg.pageTitle));
       } else if (msg.type === "explain") {
-        sendResponse(await explain(msg.text, msg.lang, null, null, msg.sourceLang));
+        sendResponse(await explainAnswer(msg.text, msg.lang, null, null, msg.sourceLang));
       } else if (msg.type === "quickLook") {
         sendResponse(await quickLook(msg.text, msg.lang, null, null, msg.sourceLang));
       } else if (msg.type === "ask") {
@@ -2505,11 +2566,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       } else if (msg.type === "edgeTts") {
         sendResponse(await edgeTTS(msg.text, msg.voice, msg.lang));
       } else if (msg.type === "apiTts") {
-        sendResponse(await speechTTS(msg.text, msg.lang, msg.settings));
+        sendResponse(await speechTTS(msg.text, msg.lang, settingsOverride));
       } else if (msg.type === "listVoices") {
-        sendResponse(await listVoices(msg.settings));
+        sendResponse(await listVoices(settingsOverride));
       } else if (msg.type === "listModels") {
-        sendResponse(await listModels(msg.settings));
+        sendResponse(await listModels(settingsOverride));
       } else if (msg.type === "clearCache") {
         await cacheClear();
         sendResponse({ ok: true });

@@ -2,39 +2,7 @@ const FIELDS = ["endpoint", "model", "apiKey", "sourceLang", "targetLang", "chun
   "concurrency", "maxTokens", "temperature", "timeoutMs", "extraRule", "selectionButton",
   "hoverExplain", "hoverSpeak", "uiLang", "ttsRate", "ttsEndpoint", "ttsModel", "ttsApiKey"];
 
-const DEFAULTS = {
-  endpoint: "",
-  model: "",
-  apiKey: "",
-  sourceLang: "英文",
-  targetLang: "中文",
-  chunkChars: 6000,
-  concurrency: 0,
-  maxTokens: 4096,
-  temperature: 0,
-  timeoutMs: 120000,
-  extraRule: "",
-  selectionButton: true,
-  hoverExplain: false,
-  hoverSpeak: false,
-  uiLang: "auto",
-  speechSource: "online",
-  voiceId: "edge",
-  edgeVoice: "en-US-JennyNeural",
-  edgeVoiceUK: "",
-  edgeVoiceLangs: {},
-  localVoice: "",
-  localVoiceUK: "",
-  localVoiceLangs: {},
-  ttsRate: 1,
-  ttsEndpoint: "",
-  ttsModel: "",
-  ttsVoice: "",
-  ttsVoiceUK: "",
-  ttsVoiceLangs: {},
-  ttsApiKey: "",
-  mode: "dual"
-};
+const DEFAULTS = Object.assign({}, LT_DEFAULTS);
 
 const SOURCES = ["api", "edge", "local"];
 const SOURCE_NAMES = { api: "接口发音", edge: "Edge 发音", local: "本机系统发音" };
@@ -247,8 +215,7 @@ function setVoiceState(text) {
 
 function accentName(lang) {
   const l = String(lang || "").replace("_", "-").toLowerCase();
-  const zh = { "en-us": "美音", "en-gb": "英音", "en-au": "澳音", "en-ca": "加音",
-    "en-ie": "爱音", "en-in": "印音", "en-nz": "新音", "en-za": "南非音" }[l];
+  const zh = LT_ACCENTS[l];
   if (zh) return ltT(zh);
   return l || ltT("未知");
 }
@@ -342,13 +309,6 @@ function setRadio(src) {
   if (el) el.checked = true;
 }
 
-// 旧版存下来的 Edge 音色可能已经下架，改回现役的英音音色，避免英音没有声音
-const DEPRECATED_EDGE = {
-  "en-GB-AlfieNeural": "en-GB-SoniaNeural",
-  "en-GB-ElliotNeural": "en-GB-SoniaNeural",
-  "en-GB-NoemiNeural": "en-GB-SoniaNeural"
-};
-
 function storedLangMap(obj) {
   const out = {};
   if (!obj || typeof obj !== "object") return out;
@@ -370,11 +330,23 @@ async function load() {
   ltApplyI18n(document);
   populateLangSelects();
   // 旧配置里的「英语 / 日语」等别名归一到目录里的规范名称
-  if (s.sourceLang !== "自动检测" && langKeyOfName(s.sourceLang)) {
-    s.sourceLang = SPEECH_LABEL[langKeyOfName(s.sourceLang)] || s.sourceLang;
+  let source = s.sourceLang;
+  let target = s.targetLang;
+  if (source !== "自动检测" && langKeyOfName(source)) {
+    source = SPEECH_LABEL[langKeyOfName(source)] || source;
   }
-  if (langKeyOfName(s.targetLang)) {
-    s.targetLang = SPEECH_LABEL[langKeyOfName(s.targetLang)] || s.targetLang;
+  if (langKeyOfName(target)) {
+    target = SPEECH_LABEL[langKeyOfName(target)] || target;
+  }
+  s.sourceLang = source;
+  s.targetLang = target;
+  // 写回归一化结果：popup 等直接读 storage 的界面才不会继续显示旧别名
+  const stored = res.settings || {};
+  const migrated = {};
+  if (source !== String(stored.sourceLang || "")) migrated.sourceLang = source;
+  if (target !== String(stored.targetLang || "")) migrated.targetLang = target;
+  if (Object.keys(migrated).length) {
+    await chrome.storage.local.set({ settings: Object.assign({}, stored, migrated) });
   }
   for (const k of FIELDS) {
     const el = $(k);
@@ -389,7 +361,7 @@ async function load() {
     uk: String(s.ttsVoiceUK || ""),
     langs: storedLangMap(s.ttsVoiceLangs)
   };
-  const edgeUK = DEPRECATED_EDGE[String(s.edgeVoiceUK || "").trim()] || String(s.edgeVoiceUK || "");
+  const edgeUK = LT_DEAD_EDGE_VOICES[String(s.edgeVoiceUK || "").trim()] || String(s.edgeVoiceUK || "");
   voiceStore.edge = {
     us: String(s.edgeVoice || DEFAULTS.edgeVoice),
     uk: edgeUK,

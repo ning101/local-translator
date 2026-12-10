@@ -14,6 +14,9 @@
   const SCAN_CAP = 1500;
   const FIRST_CHUNK_CHARS = 650;
   const LIVE_RENDER_CAP = 6000;
+  const DRAW_THROTTLE_MS = 90;   // 解析 / 追问 / 助手的流式预览节流
+  const MINI_DRAW_MS = 80;       // 悬停词卡的流式预览节流
+  const HOVER_PROBE_MS = 60;     // 悬停位置探测节流
 
   let running = false;
   let aborted = false;
@@ -320,33 +323,26 @@
     }
   });
 
-  function streamTranslate(texts, onItem) {
+  // 流式端口的公共样板：连接 / 结束 / 回退 / 断开。各调用方只传消息体与增量处理
+  function openStream(payload, fallbackMsg, hooks) {
     return new Promise((resolve) => {
       let port = null;
       let settled = false;
       const finish = (v) => {
         if (settled) return;
         settled = true;
-        abortHooks.delete(onAbort);
+        if (hooks.onFinish) hooks.onFinish();
         try { if (port) port.disconnect(); } catch (e) {  }
         resolve(v);
       };
-      const onAbort = () => finish({ results: [] });
-      abortHooks.add(onAbort);
-
       const fallback = () => {
         if (settled) return;
         settled = true;
-        abortHooks.delete(onAbort);
+        if (hooks.onFinish) hooks.onFinish();
         try { if (port) port.disconnect(); } catch (e) {  }
-        send({
-          type: "translate",
-          texts,
-          sourceLang: cfg.sourceLang,
-          lang: cfg.targetLang,
-          pageTitle: document.title || ""
-        }).then((r) => resolve(r));
+        send(fallbackMsg).then((r) => resolve(r));
       };
+      if (hooks.onReady) hooks.onReady(finish);
 
       try {
         port = chrome.runtime.connect({ name: "lt-stream" });
@@ -356,7 +352,46 @@
       }
 
       port.onMessage.addListener((m) => {
-        if (!m || m.kind !== "translate") return;
+        if (m) hooks.onMessage(m, finish);
+      });
+
+      port.onDisconnect.addListener(() => {
+        if (settled) return;
+        if (hooks.shouldFallback && !hooks.shouldFallback()) return;
+        fallback();
+      });
+
+      try {
+        port.postMessage(payload);
+      } catch (e) {
+        fallback();
+      }
+    });
+  }
+
+  function streamTranslate(texts, onItem) {
+    const payload = {
+      kind: "translate",
+      texts,
+      sourceLang: cfg.sourceLang,
+      lang: cfg.targetLang,
+      pageTitle: document.title || ""
+    };
+    let abortFinish = null;
+    const onAbort = () => { if (abortFinish) abortFinish({ results: [] }); };
+    abortHooks.add(onAbort);
+    return openStream(payload, {
+      type: "translate",
+      texts,
+      sourceLang: cfg.sourceLang,
+      lang: cfg.targetLang,
+      pageTitle: document.title || ""
+    }, {
+      onReady: (finish) => { abortFinish = finish; },
+      onFinish: () => abortHooks.delete(onAbort),
+      shouldFallback: () => !aborted,
+      onMessage: (m, finish) => {
+        if (m.kind !== "translate") return;
         if (aborted) { finish({ results: [] }); return; }
         if (m.item && onItem) {
           try { onItem(m.item.idx, m.item.text, !!m.item.cached); } catch (e) {  }
@@ -366,94 +401,52 @@
         if (m.done) {
           finish({ results: m.results || [], error: m.error ? humanize(m.error) : "" });
         }
-      });
-
-      port.onDisconnect.addListener(() => {
-        if (!settled && !aborted) fallback();
-      });
-
-      try {
-        port.postMessage({
-          kind: "translate",
-          texts,
-          sourceLang: cfg.sourceLang,
-          lang: cfg.targetLang,
-          pageTitle: document.title || ""
-        });
-      } catch (e) {
-        fallback();
       }
     });
   }
 
   function streamAsk(kind, text, onDelta, extra) {
-    return new Promise((resolve) => {
-      let port = null;
-      let settled = false;
-      const finish = (v) => {
-        if (settled) return;
-        settled = true;
-        try { if (port) port.disconnect(); } catch (e) {  }
-        resolve(v);
-      };
-      const ex = extra || {};
-      const onRetry = typeof ex.onRetry === "function" ? ex.onRetry : null;
-      const wireExtra = Object.assign({}, ex);
-      delete wireExtra.onRetry;
-      const srcLang = ex.sourceLang || cfg.sourceLang;
-      wireExtra.sourceLang = srcLang;
+    const ex = extra || {};
+    const onRetry = typeof ex.onRetry === "function" ? ex.onRetry : null;
+    const onLoop = typeof ex.onLoop === "function" ? ex.onLoop : null;
+    const wireExtra = Object.assign({}, ex);
+    delete wireExtra.onRetry;
+    const srcLang = ex.sourceLang || cfg.sourceLang;
+    wireExtra.sourceLang = srcLang;
 
-      const fallbackMsg = kind === "ask"
-        ? { type: "ask", original: ex.original, lastReply: ex.lastReply, question: text, lang: cfg.targetLang, history: ex.history }
-        : kind === "chat"
-          ? { type: "assistant", question: text, lang: cfg.targetLang, sourceLang: srcLang, history: ex.history, page: ex.page, style: ex.style }
-          : { type: kind, text, lang: cfg.targetLang, sourceLang: srcLang };
-      const fallback = () => {
-        if (settled) return;
-        settled = true;
-        try { if (port) port.disconnect(); } catch (e) {  }
-        send(fallbackMsg).then((r) => resolve(r));
-      };
+    const fallbackMsg = kind === "ask"
+      ? { type: "ask", original: ex.original, lastReply: ex.lastReply, question: text, lang: cfg.targetLang, history: ex.history }
+      : kind === "chat"
+        ? { type: "assistant", question: text, lang: cfg.targetLang, sourceLang: srcLang, history: ex.history, page: ex.page, style: ex.style }
+        : { type: kind, text, lang: cfg.targetLang, sourceLang: srcLang };
 
-      try {
-        port = chrome.runtime.connect({ name: "lt-stream" });
-      } catch (e) {
-        fallback();
-        return;
+    return openStream(
+      Object.assign({ kind, text, lang: cfg.targetLang, sourceLang: srcLang }, wireExtra),
+      fallbackMsg,
+      {
+        onMessage: (m, finish) => {
+          if (m.retry) {
+            if (m.reason === "loop" && onLoop) { try { onLoop(); } catch (e) {  } }
+            else if (onRetry) { try { onRetry(); } catch (e) {  } }
+            return;
+          }
+          if (m.error) { finish({ error: humanize(m.error) }); return; }
+          if (m.done) {
+            finish({
+              text: m.text || "",
+              cached: !!m.cached,
+              truncated: !!m.truncated,
+              looping: !!m.looping,
+              inputTruncated: !!m.inputTruncated
+            });
+            return;
+          }
+          if (typeof m.text === "string" && onDelta) {
+            try { onDelta(m.text); } catch (e) {  }
+          }
+        }
       }
-
-      port.onMessage.addListener((m) => {
-        if (!m) return;
-        if (m.retry) {
-          if (onRetry) { try { onRetry(); } catch (e) {  } }
-          return;
-        }
-        if (m.error) { finish({ error: m.error }); return; }
-        if (m.done) {
-          finish({
-            text: m.text || "",
-            cached: !!m.cached,
-            truncated: !!m.truncated,
-            inputTruncated: !!m.inputTruncated
-          });
-          return;
-        }
-        if (typeof m.text === "string" && onDelta) {
-          try { onDelta(m.text); } catch (e) {  }
-        }
-      });
-
-      port.onDisconnect.addListener(() => {
-
-        if (!settled) fallback();
-      });
-
-      try {
-        port.postMessage(Object.assign({ kind, text, lang: cfg.targetLang, sourceLang: srcLang }, wireExtra));
-      } catch (e) {
-        fallback();
-      }
-    });
+    );
   }
 
   async function loadCfg() {
@@ -527,9 +520,26 @@
 
   const ATTR_ESC = { "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" };
   const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "poster"]);
+  const DROP_ATTRS = new Set(["srcdoc", "formaction", "ping", "srcset"]);
+  const SAFE_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
+  // 去掉控制字符、空白与零宽字符，避免用不可见字符拆开协议名绕过检查
+  const INVISIBLE_RE = /[\u0000-\u0020\u007F\u00A0\u1680\u2000-\u200F\u2028\u2029\u202F\u205F\u3000\uFEFF]+/g;
+  function stripInvisible(v) {
+    return String(v == null ? "" : v).replace(INVISIBLE_RE, "");
+  }
   function isSafeAttrUrl(v) {
-    const clean = String(v || "").replace(/[\u0000-\u0020\u007F]+/g, "");
-    if (/^(?:javascript|vbscript|data\s*:\s*text\/html|data\s*:\s*image\/svg\+xml)/i.test(clean)) return false;
+    const raw = String(v == null ? "" : v).trim();
+    if (!raw) return true;
+    let protocol;
+    try { protocol = new URL(raw, location.href).protocol.toLowerCase(); }
+    catch (e) { return false; }
+    if (!SAFE_URL_PROTOCOLS.has(protocol)) return false;
+    const clean = stripInvisible(raw);
+    if (/^[a-z][a-z0-9+.-]*:/i.test(clean)) {
+      try {
+        if (!SAFE_URL_PROTOCOLS.has(new URL(clean, location.href).protocol.toLowerCase())) return false;
+      } catch (e) { return false; }
+    }
     return true;
   }
   function openTagOf(el) {
@@ -538,10 +548,10 @@
     for (const a of el.attributes) {
       const name = a.name;
       const lower = name.toLowerCase();
-      if (/^on/i.test(lower) || lower === "srcdoc" || lower === "formaction") continue;
+      if (/^on/i.test(lower) || DROP_ATTRS.has(lower)) continue;
       let v = String(a.value);
       if (URL_ATTRS.has(lower) && !isSafeAttrUrl(v)) continue;
-      if (lower === "style" && /expression\s*\(|javascript\s*:|vbscript\s*:/i.test(v.replace(/[\u0000-\u0020\u007F]+/g, ""))) continue;
+      if (lower === "style" && /expression\s*\(|javascript\s*:|vbscript\s*:/i.test(stripInvisible(v))) continue;
       v = v.replace(/[&"<>]/g, (c) => ATTR_ESC[c]);
       out += " " + name + '="' + v + '"';
     }
@@ -1387,6 +1397,8 @@
   }
 
   function destroyPanel() {
+    // 关闭面板即作废所有在途解析/追问，避免旧响应写进随后打开的新面板
+    explainSeq++;
     if (panel) { panel.remove(); panel = null; }
     stopAudio();
     closeVoiceMenu();
@@ -1459,36 +1471,34 @@
     }
   }
 
+  // relabelUi 的小工具：只对已存在的节点贴文案，省去每处重复的判空样板
+  function labelText(root, sel, key, vars) {
+    const el = root.querySelector(sel);
+    if (el) el.textContent = ltT(key, vars);
+  }
+  function labelTitle(root, sel, key, vars) {
+    const el = root.querySelector(sel);
+    if (el) el.title = ltT(key, vars);
+  }
+  function labelPair(root, sel, textKey, titleKey, vars) {
+    labelText(root, sel, textKey, vars);
+    labelTitle(root, sel, titleKey, vars);
+  }
+
   // 界面语言变了：把页内已经打开的面板 / 助手 / 词卡按新语言重新贴标签，
   // 让设置页改完语言后网页里的 UI 立刻跟着换，不用关掉重开
   function relabelUi() {
     if (panel) {
-      const back = panel.querySelector(".lt-back");
-      if (back) {
-        back.title = ltT("返回上一个解析");
-        back.textContent = ltT("返回");
-      }
-      const copy = panel.querySelector(".lt-copy");
-      if (copy) {
-        copy.title = ltT("复制全部内容");
-        copy.textContent = ltT("复制");
-      }
-      const close = panel.querySelector(".lt-close");
-      if (close) {
-        close.title = ltT("关闭（Esc）");
-        close.textContent = ltT("关闭");
-      }
+      labelPair(panel, ".lt-back", "返回", "返回上一个解析");
+      labelPair(panel, ".lt-copy", "复制", "复制全部内容");
+      labelPair(panel, ".lt-close", "关闭", "关闭（Esc）");
       const askInput = panel.querySelector(".lt-ask input");
       if (askInput) askInput.placeholder = ltT("就这段解析继续提问…");
       const askBtn = panel.querySelector(".lt-ask-btn");
       if (askBtn && !askBtn.disabled) askBtn.textContent = ltT("提问");
       const titleKey = panel.dataset.ltTitle;
-      if (titleKey) {
-        const titleEl = panel.querySelector(".lt-title");
-        if (titleEl) titleEl.textContent = ltT(titleKey);
-      }
-      const srcLabel = panel.querySelector(".lt-src-label");
-      if (srcLabel) srcLabel.textContent = ltT("原文");
+      if (titleKey) labelText(panel, ".lt-title", titleKey);
+      labelText(panel, ".lt-src-label", "原文");
       // 发音按钮的标签（英音 / 美音 / 语言名）随语言变，整排重画一次
       const pronWrap = panel.querySelector(".lt-pron");
       const original = (curView && curView.original) || "";
@@ -1500,22 +1510,11 @@
     }
 
     if (chatEl) {
-      const title = chatEl.querySelector(".lt-title");
-      if (title) title.textContent = ltT("翻译助手");
-      const clear = chatEl.querySelector(".lt-chat-clear");
-      if (clear) {
-        clear.title = ltT("清空对话");
-        clear.textContent = ltT("清空");
-      }
-      const close = chatEl.querySelector(".lt-chat-close");
-      if (close) {
-        close.title = ltT("关闭（Esc）");
-        close.textContent = ltT("关闭");
-      }
-      const grip = chatEl.querySelector(".lt-chat-grip");
-      if (grip) grip.title = ltT("拖动调整输入框高度");
-      const input = chatEl.querySelector(".lt-chat-input textarea");
-      if (input) input.placeholder = ltT("输入要翻译的内容…（Enter 发送，Shift+Enter 换行）");
+      labelText(chatEl, ".lt-title", "翻译助手");
+      labelPair(chatEl, ".lt-chat-clear", "清空", "清空对话");
+      labelPair(chatEl, ".lt-chat-close", "关闭", "关闭（Esc）");
+      labelTitle(chatEl, ".lt-chat-grip", "拖动调整输入框高度");
+      labelText(chatEl, ".lt-chat-input textarea", "输入要翻译的内容…（Enter 发送，Shift+Enter 换行）");
       const style = chatEl.querySelector(".lt-chat-style");
       if (style) {
         style.title = ltT("翻译风格");
@@ -1525,23 +1524,17 @@
           if (zh) opt.textContent = ltT(zh);
         }
       }
-      const send = chatEl.querySelector(".lt-chat-send");
-      if (send) send.textContent = ltT("发送");
+      labelText(chatEl, ".lt-chat-send", "发送");
       const welcome = chatEl.querySelector(".lt-chat-welcome");
       if (welcome) welcome.textContent = chatWelcomeText();
     }
 
     if (miniEl) {
-      const open = miniEl.querySelector(".lt-mini-open");
-      if (open) {
-        open.textContent = ltT("完整解析");
-        open.title = ltT("在解析面板里打开「{word}」的完整解析", { word: miniWord });
-      }
-      const tag = miniEl.querySelector(".lt-mini-hook-tag");
-      if (tag) tag.textContent = ltT("记");
+      labelText(miniEl, ".lt-mini-open", "完整解析");
+      labelTitle(miniEl, ".lt-mini-open", "在解析面板里打开「{word}」的完整解析", { word: miniWord });
+      labelText(miniEl, ".lt-mini-hook-tag", "记");
       // 加载中 / 失败提示也是界面文案，切语言时一并换掉
-      const loading = miniEl.querySelector(".lt-mini-loading");
-      if (loading) loading.textContent = ltT("查询中…");
+      labelText(miniEl, ".lt-mini-loading", "查询中…");
       const err = miniEl.querySelector(".lt-mini-err");
       if (err) {
         const raw = err.dataset.ltErr || "";
@@ -1595,6 +1588,7 @@
 
   async function askQuestion() {
     if (!panel || !curView) return;
+    const seq = explainSeq;
     const askInput = panel.querySelector(".lt-ask input");
     const askBtn = panel.querySelector(".lt-ask-btn");
     const q = askInput.value.trim();
@@ -1618,9 +1612,9 @@
     let lastDraw = 0;
     let streamed = false;
     const res = await streamAsk("ask", q, (partial) => {
-      if (!panel || !ansMd) return;
+      if (seq !== explainSeq || !panel || !ansMd) return;
       const now = Date.now();
-      if (now - lastDraw < 90) return;
+      if (now - lastDraw < DRAW_THROTTLE_MS) return;
       lastDraw = now;
       if (!streamed) { ansMd.textContent = ""; streamed = true; }
       ansMd.innerHTML = mdToHtml(partial);
@@ -1630,7 +1624,7 @@
       history: (curView.history || []).slice()
     });
 
-    if (!panel) return;
+    if (seq !== explainSeq || !panel) return;
     askBtn.disabled = false;
     askBtn.textContent = label;
     if (res.error) {
@@ -1769,6 +1763,16 @@
     });
   }
 
+  // 解析面板与翻译助手共用的头部骨架；两侧只提供按钮集合和标题内容
+  function floatHead(leftHtml, titleHtml, toolsHtml) {
+    return '<div class="lt-explain-head">' +
+      '<div class="lt-head-l">' +
+        leftHtml + titleHtml + '<span class="lt-sub"></span>' +
+      '</div>' +
+      '<span class="lt-tools">' + toolsHtml + '</span>' +
+    '</div>';
+  }
+
   function showPanel(titleKey) {
 
     const reuse = !!panel;
@@ -1778,16 +1782,12 @@
     panel.className = "lt-explain" + (reuse ? " no-anim" : "");
     panel.dataset.ltTitle = titleKey;
     panel.innerHTML =
-      '<div class="lt-explain-head">' +
-        '<div class="lt-head-l">' +
-          '<button class="lt-back" title="' + ltT("返回上一个解析") + '">' + ltT("返回") + '</button>' +
-          '<span class="lt-title"></span><span class="lt-sub"></span>' +
-        '</div>' +
-        '<span class="lt-tools">' +
-          '<button class="lt-copy" title="' + ltT("复制全部内容") + '">' + ltT("复制") + '</button>' +
-          '<button class="lt-close" title="' + ltT("关闭（Esc）") + '">' + ltT("关闭") + '</button>' +
-        '</span>' +
-      '</div>' +
+      floatHead(
+        '<button class="lt-back" title="' + ltT("返回上一个解析") + '">' + ltT("返回") + '</button>',
+        '<span class="lt-title"></span>',
+        '<button class="lt-copy" title="' + ltT("复制全部内容") + '">' + ltT("复制") + '</button>' +
+        '<button class="lt-close" title="' + ltT("关闭（Esc）") + '">' + ltT("关闭") + '</button>'
+      ) +
       '<div class="lt-explain-body"></div>' +
       '<div class="lt-ask">' +
         '<input type="text" placeholder="' + ltT("就这段解析继续提问…") + '" />' +
@@ -1798,7 +1798,7 @@
     panel.querySelector(".lt-close").onclick = closePanel;
     panel.querySelector(".lt-ask-btn").onclick = askQuestion;
     panel.querySelector(".lt-ask input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); askQuestion(); }
+      if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); askQuestion(); }
     });
     const copyBtn = panel.querySelector(".lt-copy");
     copyBtn.onclick = () => {
@@ -2059,7 +2059,7 @@
     const res = await streamAsk("chat", q, (partial) => {
       if (seq !== chatSeq || !chatEl || !bubble) return;
       const now = Date.now();
-      if (now - lastDraw < 90) return;
+      if (now - lastDraw < DRAW_THROTTLE_MS) return;
       lastDraw = now;
       streamed = true;
       bubble.innerHTML = mdToHtml(partial, { noTable: true });
@@ -2103,16 +2103,12 @@
     chatEl = document.createElement("div");
     chatEl.className = "lt-chat";
     chatEl.innerHTML =
-      '<div class="lt-explain-head">' +
-        '<div class="lt-head-l">' +
-          '<span class="lt-title">' + ltT("翻译助手") + '</span>' +
-          '<span class="lt-sub"></span>' +
-        '</div>' +
-        '<span class="lt-tools">' +
-          '<button class="lt-chat-clear" title="' + ltT("清空对话") + '">' + ltT("清空") + '</button>' +
-          '<button class="lt-chat-close" title="' + ltT("关闭（Esc）") + '">' + ltT("关闭") + '</button>' +
-        '</span>' +
-      '</div>' +
+      floatHead(
+        '',
+        '<span class="lt-title">' + ltT("翻译助手") + '</span>',
+        '<button class="lt-chat-clear" title="' + ltT("清空对话") + '">' + ltT("清空") + '</button>' +
+        '<button class="lt-chat-close" title="' + ltT("关闭（Esc）") + '">' + ltT("关闭") + '</button>'
+      ) +
       '<div class="lt-chat-body"></div>' +
       '<div class="lt-chat-input">' +
         '<div class="lt-chat-grip" title="' + ltT("拖动调整输入框高度") + '"></div>' +
@@ -2421,11 +2417,7 @@
     return ltT("神经音色 · 在设置页按发音语言选择");
   }
 
-  const VOICES = [
-    { id: "api", name: "接口发音", hint: "OpenAI 兼容 · /v1/audio/speech", api: true },
-    { id: "edge", name: "Edge 发音", hint: "神经音色 · 在设置页按发音语言选择" },
-    { id: "local", name: "本机系统发音", hint: "离线 · 使用系统语音" }
-  ];
+  const VOICES = [{ id: "api", api: true }, { id: "edge" }, { id: "local" }];
 
   function voiceOf(id) {
     return VOICES.find((v) => v.id === id) ||
@@ -2534,20 +2526,24 @@
       .toLowerCase();
   }
 
-  function localVoiceList(lang, all) {
-    const want = String(lang || "").replace("_", "-").toLowerCase();
+  // 过滤玩具音色、去重、排序的步骤两种列表完全一致，只把匹配条件交给调用方
+  function pickLocalVoices(all, match) {
     const seen = new Set();
     const out = [];
     for (const v of all) {
       const name = String(v.name || "").trim();
       if (!name || LOCAL_NOVELTY.has(localBaseName(name))) continue;
-      const l = String(v.lang || "").replace("_", "-").toLowerCase();
-      if (l !== want || seen.has(name)) continue;
+      if (!match(v) || seen.has(name)) continue;
       seen.add(name);
       out.push(v);
     }
     out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
     return out;
+  }
+
+  function localVoiceList(lang, all) {
+    const want = String(lang || "").replace("_", "-").toLowerCase();
+    return pickLocalVoices(all, (v) => String(v.lang || "").replace("_", "-").toLowerCase() === want);
   }
 
   // 与设置页一致：把语言标签归到「翻译支持的语言」key（zh-TW 单独一档）
@@ -2564,17 +2560,7 @@
   }
 
   function localVoiceListByKey(key, all) {
-    const seen = new Set();
-    const out = [];
-    for (const v of all) {
-      const name = String(v.name || "").trim();
-      if (!name || LOCAL_NOVELTY.has(localBaseName(name))) continue;
-      if (speechKeyOf(v.lang) !== key || seen.has(name)) continue;
-      seen.add(name);
-      out.push(v);
-    }
-    out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
-    return out;
+    return pickLocalVoices(all, (v) => speechKeyOf(v.lang) === key);
   }
 
   function localVoiceFor(lang, all) {
@@ -2708,13 +2694,13 @@
   }
 
   function edgeSsml(text, voice, lang) {
-    const esc = String(text).replace(/[<>&"']/g, (c) => (
+    const esc = (v) => String(v == null ? "" : v).replace(/[<>&"']/g, (c) => (
       { "<": "&lt;", ">": "&gt;", "&": "&amp;", '"': "&quot;", "'": "&apos;" }[c]
     ));
     return '<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" ' +
-      'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="' + lang + '">' +
-      '<voice name="' + voice + '"><prosody rate="default" pitch="default" volume="default">' +
-      esc + "</prosody></voice></speak>";
+      'xmlns:mstts="https://www.w3.org/2001/mstts" xml:lang="' + esc(lang) + '">' +
+      '<voice name="' + esc(voice) + '"><prosody rate="default" pitch="default" volume="default">' +
+      esc(text) + "</prosody></voice></speak>";
   }
 
   let edgeWs = null;
@@ -3089,6 +3075,23 @@
     syncPlayerUI();
   }
 
+  // 串行化设置读改写，避免快速连续切换时两次 get 拿到同一份旧快照互相覆盖
+  let settingsChain = Promise.resolve();
+  function patchSettings(patch) {
+    settingsChain = settingsChain.then(() => new Promise((resolve) => {
+      try {
+        chrome.storage.local.get("settings", (r) => {
+          const s = Object.assign({}, (r && r.settings) || {}, patch);
+          try { chrome.storage.local.set({ settings: s }); } catch (e) { }
+          resolve();
+        });
+      } catch (e) {
+        resolve();
+      }
+    }));
+    return settingsChain;
+  }
+
   function cycleRate() {
     const i = RATES.findIndex((r) => Math.abs(r - ttsRate()) < 0.001);
     const next = RATES[(i + 1) % RATES.length];
@@ -3098,12 +3101,7 @@
     }
     if (curPlayer) curPlayer.rate.textContent = rateLabel(next);
     setStatus(ltT("语速 {rate} 倍", { rate: rateLabel(next).replace("×", "") }));
-    try {
-      chrome.storage.local.get("settings", (r) => {
-        const s = Object.assign({}, (r && r.settings) || {}, { ttsRate: next });
-        chrome.storage.local.set({ settings: s });
-      });
-    } catch (e) {  }
+    patchSettings({ ttsRate: next });
 
     if (isLocalVoice()) {
       const sample = (curView && curView.original) || "";
@@ -3254,15 +3252,7 @@
     closeVoiceMenu();
     if (curVoiceId() === id) return;
     cfg.voiceId = id;
-    try {
-      chrome.storage.local.get("settings", (r) => {
-        const s = Object.assign({}, (r && r.settings) || {}, {
-          voiceId: id,
-          speechSource: id === "local" ? "local" : "online"
-        });
-        chrome.storage.local.set({ settings: s });
-      });
-    } catch (e) {  }
+    patchSettings({ voiceId: id, speechSource: id === "local" ? "local" : "online" });
 
     if (panel) {
 
@@ -3453,7 +3443,6 @@
   }
 
   async function runExplain(text, fresh, langSrc) {
-    const seq = ++explainSeq;
     hideMini();
 
     clearSelection();
@@ -3469,6 +3458,8 @@
 
     const ttl = isWordLike(text) ? "单词解析" : "句子解析";
     const body = showPanel(ttl);
+    // showPanel 内部会销毁旧面板并递增 explainSeq，必须在它之后捕获当前序号
+    const seq = explainSeq;
     const sub = panel.querySelector(".lt-sub");
     const askInput = panel.querySelector(".lt-ask input");
     const askBtn = panel.querySelector(".lt-ask-btn");
@@ -3476,6 +3467,7 @@
       original: String(text).trim(),
       reply: "",
       history: [],
+      langSrc: langSrc || cfg.sourceLang,
       lang: speechTagFor(text, langSrc)
     };
     lastLang = curView.lang;
@@ -3508,7 +3500,7 @@
         : pendingText;
       if (viewText === lastDrawn) return;
       const now = Date.now();
-      if (now - lastDraw < 90) return;
+      if (now - lastDraw < DRAW_THROTTLE_MS) return;
       lastDraw = now;
       lastDrawn = viewText;
       if (streamMd) streamMd.innerHTML = mdToHtml(viewText);
@@ -3521,6 +3513,13 @@
         lastDrawn = "";
         if (streamMd) streamMd.innerHTML = "";
         sub.textContent = ltT("重试中");
+      },
+      onLoop: () => {
+        if (seq !== explainSeq || !panel) return;
+        pendingText = "";
+        lastDrawn = "";
+        if (streamMd) streamMd.innerHTML = "";
+        sub.textContent = ltT("检测到重复，重新生成中");
       }
     });
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
@@ -3536,7 +3535,9 @@
 
     curView.reply = res.text || "";
     if (!curView.reply.trim()) {
-      showError(body, ltT("模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。"),
+      showError(body, res.looping
+        ? ltT("模型输出陷入重复，已自动重试仍失败。请重试，或在设置中降低 temperature、更换模型。")
+        : ltT("模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。"),
         () => runExplain(text, fresh, langSrc));
       sub.textContent = secs + "s";
       return;
@@ -3556,13 +3557,14 @@
     navStack = [];
     clearSelection();
     const body = showPanel("译文");
+    const seq = explainSeq;
     const askBar = panel.querySelector(".lt-ask");
     if (askBar) askBar.style.display = "none";
     showLoading(body);
     panel.querySelector(".lt-sub").textContent = ltT("翻译中");
 
     const res = await send({ type: "translate", texts: [text], lang: cfg.targetLang, sourceLang: cfg.sourceLang, pageTitle: document.title || "" });
-    if (!panel) return;
+    if (seq !== explainSeq || !panel) return;
     if (res.error) { showError(body, ltT("出错：{err}", { err: res.error }), () => runSelectionTranslate(text)); return; }
     const out = (res.results || [])[0];
     body.innerHTML = '<div class="lt-plain"></div>';
@@ -3678,13 +3680,47 @@
   let hoverDot = null;
   let hoverWord = "";
   let hoverInPanel = false;
+  let hoverLangSrc = "";
   let hoverAt = { x: 0, y: 0 };
 
   let hoverSeen = false;
 
   let lastProbe = -Infinity;
 
-  function wordAtPoint(x, y, langOverride) {
+  // 悬停词卡只认源语言：目标语言的文字不再触发（自动检测时只排除明确的目标文字系统）。
+  // 日文假名/汉字、繁简汉字按同一文字系统放行。
+  function isHoverSourceText(word) {
+    const det = detectScript(word);
+    if (!det) return false;
+    const src = langDefOf(cfg.sourceLang);
+    if (src && src.script) {
+      if (src.script === det) return true;
+      return src.script === "kana" && det === "han";
+    }
+    const tgt = langDefOf(cfg.targetLang);
+    return !(tgt && tgt.script && tgt.script !== "latin" && det === tgt.script);
+  }
+
+  // caretRangeFromPoint 会把一行里的空白处吸附到最近的字符边界，
+  // 用边界两侧字符的排版矩形确认指针确实落在文字上。
+  function caretOnGlyph(x, y, node, offset) {
+    try {
+      const len = node.nodeValue ? node.nodeValue.length : 0;
+      const start = Math.max(0, offset - 1);
+      const end = Math.min(len, offset + 1);
+      if (!len || start === end) return false;
+      const r = document.createRange();
+      r.setStart(node, start);
+      r.setEnd(node, end);
+      const rects = r.getClientRects();
+      for (const rc of rects) {
+        if (x >= rc.left - 1 && x <= rc.right + 1 && y >= rc.top - 1 && y <= rc.bottom + 1) return true;
+      }
+    } catch (e) {  }
+    return false;
+  }
+
+  function wordAtPoint(x, y) {
     let node = null;
     let offset = 0;
     try {
@@ -3697,9 +3733,10 @@
       }
     } catch (e) { return ""; }
     if (!node || node.nodeType !== 3) return "";
+    if (!caretOnGlyph(x, y, node, offset)) return "";
 
     const text = node.nodeValue || "";
-    const tag = speechTagFor(text, langOverride);
+    const tag = speechTagFor(text);
 
     // 拉丁、西里尔等按空格分词；中日韩/泰文用 Intl.Segmenter 取词
     try {
@@ -3710,7 +3747,8 @@
           const end = at + item.segment.length;
           if ((offset >= at && offset < end) || (offset === end && !text[end])) {
             const w = String(item.segment).replace(/^['’\-\s]+|['’\-\s]+$/g, "").trim();
-            if (item.isWordLike && w && w.length <= 40 && /\p{L}/u.test(w)) return w;
+            if (item.isWordLike && w && w.length <= 40 && /\p{L}/u.test(w) &&
+                isHoverSourceText(w)) return w;
             return "";
           }
           at = end;
@@ -3731,15 +3769,16 @@
       w = w.slice(Math.max(0, rel - 3), Math.max(0, rel - 3) + 6);
     }
     if (!w || w.length > 40 || !/\p{L}/u.test(w)) return "";
+    if (!isHoverSourceText(w)) return "";
     return w;
   }
 
   let prefetchedWord = "";
-  function prefetchQuick(w, langOverride) {
+  function prefetchQuick(w) {
     const t = String(w || "").trim();
     if (!t || t === prefetchedWord) return;
     prefetchedWord = t;
-    const src = langOverride ? speechLangName(t, langOverride) : cfg.sourceLang;
+    const src = cfg.sourceLang;
     try {
       send({ type: "quickLook", text: t, lang: cfg.targetLang, sourceLang: src })
         .then((r) => { if (r && !r.error) prefetchSpeech(t, src); })
@@ -3864,11 +3903,11 @@
   }
 
   // 悬停词卡的发音按钮：标签（英/美/语言简称）与提示随界面语言变
-  function buildMiniPron(word, langSrc) {
+  function buildMiniPron(word, langSrc, choices) {
     const pron = document.createElement("span");
     pron.className = "lt-mini-pron";
     const voice = voiceOf(curVoiceId());
-    const choices = pronChoices(word, langSrc);
+    choices = choices || pronChoices(word, langSrc);
     for (const p of choices) {
       const b = document.createElement("button");
       b.type = "button";
@@ -3891,13 +3930,14 @@
     return pron;
   }
 
-  async function openMini(word, x, y, inPanel) {
+  async function openMini(word, x, y, langSrc, inPanel) {
     hideMini();
     const seq = ++miniSeq;
     miniWord = word;
-    // 解析面板里的文字是目标语言，发音与词卡都要按目标语言处理
-    const langSrc = inPanel ? cfg.targetLang : cfg.sourceLang;
+    // 词卡按原文语言处理；面板正文里出现的源语言文字也走同一套语言口径
+    langSrc = langSrc || cfg.sourceLang;
     miniLangSrc = langSrc;
+    const choices = pronChoices(word, langSrc);
 
     const el = document.createElement("div");
     el.className = "lt-mini";
@@ -3909,7 +3949,7 @@
     wEl.textContent = word;
     head.appendChild(wEl);
 
-    head.appendChild(buildMiniPron(word, langSrc));
+    head.appendChild(buildMiniPron(word, langSrc, choices));
     el.appendChild(head);
 
     const body = document.createElement("div");
@@ -3935,7 +3975,8 @@
         e.stopPropagation();
         hideMini();
 
-        runExplain(word, !inPanel, inPanel ? cfg.targetLang : "");
+        // 从解析面板引用的原文里打开单词完整解析时保留当前视图，「返回」可回到句子解析
+        runExplain(word, !inPanel, langSrc);
       });
       foot.appendChild(openBtn);
       el.appendChild(foot);
@@ -3959,7 +4000,7 @@
         if (!miniEl) return;
         el.classList.add("is-closing");
         miniFadeTimer = setTimeout(() => hideMini(), 500);
-      }, 1000);
+      }, 700);
     });
 
     document.documentElement.appendChild(el);
@@ -3967,9 +4008,10 @@
     placeMini(el, x, y);
     miniExpire = setTimeout(() => { if (!miniOver) hideMini(); }, 9000);
 
-    // 词卡自动发音：卡片弹出后自动读一遍该词（设置页可关闭）
-    if (cfg.hoverSpeak && choices.length) {
-      try { speak(word, choices[0].tag, null, miniAudioEl()); } catch (e) {  }
+    // 词卡自动发音：卡片弹出后自动读一遍该词（设置页可关闭）；英语默认美音
+    if (cfg.hoverSpeak && choices && choices.length) {
+      const auto = choices.find((p) => p.kind === "us") || choices[0];
+      try { speak(word, auto.tag, null, miniAudioEl()); } catch (e) {  }
     }
 
     const paintMini = (txt) => {
@@ -3991,10 +4033,10 @@
     const res = await streamAsk("quickLook", word, (partial) => {
       if (seq !== miniSeq || !miniEl) return;
       const now = Date.now();
-      if (now - lastDraw < 80) return;
+      if (now - lastDraw < MINI_DRAW_MS) return;
       lastDraw = now;
       if (paintMini(partial)) placeMini(el, x, y);
-    }, { sourceLang: inPanel ? speechLangName(word, cfg.targetLang) : cfg.sourceLang });
+    }, { sourceLang: langSrc });
     if (seq !== miniSeq || !miniEl) return;
 
     if (res.error || !String(res.text || "").trim()) {
@@ -4025,7 +4067,7 @@
 
     if (!cfg.hoverExplain && !hoverInPanel) return;
 
-    openMini(word, hoverAt.x, hoverAt.y, hoverInPanel);
+    openMini(word, hoverAt.x, hoverAt.y, hoverLangSrc, hoverInPanel);
   }
 
   function onHoverMove(e) {
@@ -4051,6 +4093,8 @@
       return;
     }
 
+    // 面板内也允许悬停：顶部引用原文与解析正文里出现的源语言文字都要能取词，
+    // 目标语言本身由 wordAtPoint() 里的 isHoverSourceText() 按文字系统过滤掉。
     if (!cfg.hoverExplain && !inPanel) {
       if (hoverWord) cancelHover();
       if (miniEl) hideMini();
@@ -4071,13 +4115,13 @@
     }
 
     const now = performance.now();
-    if (now - lastProbe < 60) return;
+    if (now - lastProbe < HOVER_PROBE_MS) return;
     lastProbe = now;
 
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed) { cancelHover(); return; }
 
-    const w = wordAtPoint(e.clientX, e.clientY, inPanel ? cfg.targetLang : "");
+    const w = wordAtPoint(e.clientX, e.clientY);
     if (!w) {
       cancelHover();
 
@@ -4095,11 +4139,12 @@
 
     hoverWord = w;
     hoverInPanel = inPanel;
+    hoverLangSrc = inPanel && curView && curView.langSrc ? curView.langSrc : cfg.sourceLang;
     clearTimeout(hoverTimer);
     clearTimeout(hoverDotTimer);
     hoverDotTimer = setTimeout(() => {
       showDot(hoverAt.x, hoverAt.y);
-      prefetchQuick(w, hoverInPanel ? cfg.targetLang : "");
+      prefetchQuick(w);
     }, 400);
     hoverTimer = setTimeout(() => hoverFire(w), HOVER_MS);
   }
@@ -4213,7 +4258,7 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (sender && sender.id && sender.id !== chrome.runtime.id) return;
+    if (!sender || sender.id !== chrome.runtime.id) return;
     if (!msg || typeof msg !== "object") return;
     if (msg.type === "toggleTranslate") {
       toggleTranslate(msg.mode);

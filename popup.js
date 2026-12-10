@@ -1,7 +1,18 @@
+// 弹窗只用到完整默认值中的一个子集；保持原来的写入字段集合不变
 const DEFAULTS = {
-  endpoint: "", model: "", sourceLang: "英文", targetLang: "中文", mode: "dual",
-  hoverExplain: false, hoverSpeak: false, voiceId: "edge", speechSource: "online", uiLang: "auto"
+  endpoint: LT_DEFAULTS.endpoint, model: LT_DEFAULTS.model,
+  sourceLang: LT_DEFAULTS.sourceLang, targetLang: LT_DEFAULTS.targetLang,
+  mode: LT_DEFAULTS.mode, hoverExplain: LT_DEFAULTS.hoverExplain,
+  hoverSpeak: LT_DEFAULTS.hoverSpeak, voiceId: LT_DEFAULTS.voiceId,
+  speechSource: LT_DEFAULTS.speechSource, uiLang: LT_DEFAULTS.uiLang
 };
+
+// 弹窗里几处设置开关共用的读改写，字段合并顺序与原来逐处手写时一致
+async function updateSettings(patch) {
+  const got = await chrome.storage.local.get("settings");
+  const s = Object.assign({}, DEFAULTS, got.settings || {}, patch);
+  await chrome.storage.local.set({ settings: s });
+}
 
 async function load() {
   const res = await new Promise((resolve) => {
@@ -64,7 +75,10 @@ async function tellTab(payload) {
 let pageTranslated = false;
 function paintTranslate() {
   const btn = document.getElementById("translate");
-  btn.textContent = pageTranslated ? ltT("恢复原文") : ltT("翻译本页");
+  // 只改按钮里的文案节点，保留 span 供 ltApplyI18n() 后续切语言使用
+  const label = btn.querySelector("span[data-i18n]");
+  if (label) label.textContent = pageTranslated ? ltT("恢复原文") : ltT("翻译本页");
+  else btn.textContent = pageTranslated ? ltT("恢复原文") : ltT("翻译本页");
   btn.title = pageTranslated
     ? ltT("撤销本页译文，恢复原文")
     : ltT("整页一次性译完，进度条点一下可中途停止");
@@ -87,9 +101,7 @@ async function refreshState() {
 
 document.getElementById("translate").addEventListener("click", async () => {
   const mode = document.getElementById("mode").value;
-  const got = await chrome.storage.local.get("settings");
-  const s = Object.assign({}, DEFAULTS, got.settings || {}, { mode });
-  await chrome.storage.local.set({ settings: s });
+  await updateSettings({ mode });
   await tellTab({ type: "toggleTranslate", mode });
   window.close();
 });
@@ -100,29 +112,24 @@ document.getElementById("assistant").addEventListener("click", async () => {
 });
 
 document.getElementById("mode").addEventListener("change", async (e) => {
-  const got = await chrome.storage.local.get("settings");
-  const s = Object.assign({}, DEFAULTS, got.settings || {}, { mode: e.target.value });
-  await chrome.storage.local.set({ settings: s });
+  await updateSettings({ mode: e.target.value });
 
   await tellTab({ type: "applyMode", mode: e.target.value });
 });
 
 document.getElementById("voice").addEventListener("change", async (e) => {
-  const got = await chrome.storage.local.get("settings");
   const voiceId = e.target.value;
-  const s = Object.assign({}, DEFAULTS, got.settings || {}, {
+  await updateSettings({
     voiceId,
     speechSource: voiceId === "local" ? "local" : "online"
   });
-  await chrome.storage.local.set({ settings: s });
 });
 
 document.getElementById("hover").addEventListener("click", async () => {
   const got = await chrome.storage.local.get("settings");
-  const s = Object.assign({}, DEFAULTS, got.settings || {});
-  s.hoverExplain = !s.hoverExplain;
-  await chrome.storage.local.set({ settings: s });
-  paintHover(s.hoverExplain);
+  const on = !(got.settings && got.settings.hoverExplain);
+  await updateSettings({ hoverExplain: on });
+  paintHover(on);
 });
 
 document.getElementById("openOptions").addEventListener("click", (e) => {

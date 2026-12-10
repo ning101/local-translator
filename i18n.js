@@ -87,6 +87,56 @@ var LT_SHORT_EN = {
   "菲律宾语": "FIL"
 };
 
+// 设置默认值：background / options / popup 共用，避免多处重复后字段漂移。
+// content.js 的 cfg 是按页面逻辑筛选的子集，运行时由 getSettings 合并得到完整配置。
+var LT_DEFAULTS = {
+  endpoint: "",
+  model: "",
+  apiKey: "",
+  maxTokens: 4096,
+  temperature: 0,
+  timeoutMs: 120000,
+  streamMode: "auto",
+  chunkChars: 6000,
+  concurrency: 0,
+  mode: "dual",
+  uiLang: "auto",
+  sourceLang: "英文",
+  targetLang: "中文",
+  extraRule: "",
+  selectionButton: true,
+  hoverExplain: false,
+  hoverSpeak: false,
+  speechSource: "online",
+  voiceId: "edge",
+  edgeVoice: "en-US-JennyNeural",
+  edgeVoiceUK: "",
+  edgeVoiceLangs: {},
+  localVoice: "",
+  localVoiceUK: "",
+  localVoiceLangs: {},
+  ttsRate: 1,
+  ttsEndpoint: "",
+  ttsModel: "",
+  ttsVoice: "",
+  ttsVoiceUK: "",
+  ttsVoiceLangs: {},
+  ttsApiKey: ""
+};
+
+// 已下架的 Edge 英音音色 → 现役替代，background/options 共用
+var LT_DEAD_EDGE_VOICES = {
+  "en-GB-AlfieNeural": "en-GB-SoniaNeural",
+  "en-GB-ElliotNeural": "en-GB-SoniaNeural",
+  "en-GB-NoemiNeural": "en-GB-SoniaNeural"
+};
+
+// 本机音色的口音显示名（中文原文 → 当前语言文案）
+var LT_ACCENTS = {
+  "en-us": "美音", "en-gb": "英音", "en-au": "澳音", "en-ca": "加音",
+  "en-ie": "爱音", "en-in": "印音", "en-nz": "新音", "en-za": "南非音"
+};
+
 var LT_EN = {
   // ---- 右键菜单 / 快捷键 ----
   "翻译当前页面": "Translate this page",
@@ -177,6 +227,12 @@ var LT_EN = {
   "英文（美音 / 英音）": "English (US / UK)",
   "美音": "US",
   "英音": "UK",
+  "澳音": "AU",
+  "加音": "CA",
+  "爱音": "IE",
+  "印音": "IN",
+  "新音": "NZ",
+  "南非音": "ZA",
   "默认": "default",
   "输入音色名": "Enter a voice name",
   "留空 = 自动选英音音色（接口发音沿用美音音色）": "Empty = auto-pick a UK voice (API voice reuses the US voice)",
@@ -346,6 +402,9 @@ var LT_EN = {
   "原文超过 2000 字，只解析了前 2000 字。": "The text exceeded 2000 characters; only the first 2000 were explained.",
   "输出达到长度上限，解析可能不完整；可调大 max_tokens 或缩短选段后重试。":
     "The output hit the length limit and may be incomplete; raise max_tokens or shorten the selection.",
+  "检测到重复，重新生成中": "Repetition detected; regenerating",
+  "模型输出陷入重复，已自动重试仍失败。请重试，或在设置中降低 temperature、更换模型。":
+    "The model got stuck repeating itself and the automatic retry did not help. Try again, lower the temperature in settings, or switch models.",
   "译文": "Translation",
   "翻译中": "Translating",
   "发音音色：{name}（点击切换）": "Voice: {name} (click to change)",
@@ -521,10 +580,6 @@ function ltT(zh, vars) {
 
 function ltSetLang(raw) {
   LT_CUR = ltLang(raw);
-  return LT_CUR;
-}
-
-function ltCurLang() {
   return LT_CUR;
 }
 
