@@ -139,6 +139,175 @@ var LT_ACCENTS = {
   "en-ie": "爱音", "en-in": "印音", "en-nz": "新音", "en-za": "南非音"
 };
 
+// 语言目录：key, 规范名称, 发音标签, 文字系统, 别名。
+// background / content / options 共用这一份，避免三处各存一份后字段漂移。
+var LT_LANGS = [
+  ["zh", "中文", "zh-CN", "han", "chinese,zh,zh-cn,zh-hans,mandarin,简体中文,简体,汉语,漢語,普通话"],
+  ["zh-TW", "繁体中文", "zh-TW", "han", "zh-tw,zh-hant,traditionalchinese,繁體中文,繁体,繁體"],
+  ["en", "英文", "en-US", "latin", "english,en,en-us,en-gb,英语,英語"],
+  ["ja", "日文", "ja-JP", "kana", "japanese,ja,日语,日本語"],
+  ["ko", "韩文", "ko-KR", "hangul", "korean,ko,韩语,한국어"],
+  ["fr", "法语", "fr-FR", "latin", "french,fr,法文"],
+  ["de", "德语", "de-DE", "latin", "german,de,德文"],
+  ["es", "西班牙语", "es-ES", "latin", "spanish,es,西语,西班牙文"],
+  ["pt", "葡萄牙语", "pt-PT", "latin", "portuguese,pt,葡语,葡萄牙文"],
+  ["it", "意大利语", "it-IT", "latin", "italian,it,意语,意大利文"],
+  ["ru", "俄语", "ru-RU", "cyrillic", "russian,ru,俄文"],
+  ["ar", "阿拉伯语", "ar-SA", "arabic", "arabic,ar,阿语,阿拉伯文"],
+  ["hi", "印地语", "hi-IN", "devanagari", "hindi,hi,印地文"],
+  ["th", "泰语", "th-TH", "thai", "thai,th,泰文"],
+  ["vi", "越南语", "vi-VN", "latin", "vietnamese,vi,越语,越南文"],
+  ["id", "印尼语", "id-ID", "latin", "indonesian,id,印度尼西亚语,印尼文"],
+  ["ms", "马来语", "ms-MY", "latin", "malay,ms,马来文"],
+  ["nl", "荷兰语", "nl-NL", "latin", "dutch,nl,荷兰文"],
+  ["pl", "波兰语", "pl-PL", "latin", "polish,pl,波兰文"],
+  ["tr", "土耳其语", "tr-TR", "latin", "turkish,tr,土耳其文"],
+  ["uk", "乌克兰语", "uk-UA", "cyrillic", "ukrainian,uk,乌克兰文"],
+  ["cs", "捷克语", "cs-CZ", "latin", "czech,cs,捷克文"],
+  ["sv", "瑞典语", "sv-SE", "latin", "swedish,sv,瑞典文"],
+  ["da", "丹麦语", "da-DK", "latin", "danish,da,丹麦文"],
+  ["nb", "挪威语", "nb-NO", "latin", "norwegian,nb,no,挪威文"],
+  ["fi", "芬兰语", "fi-FI", "latin", "finnish,fi,芬兰文"],
+  ["el", "希腊语", "el-GR", "greek", "greek,el,希腊文"],
+  ["he", "希伯来语", "he-IL", "hebrew", "hebrew,he,iw,希伯来文"],
+  ["fa", "波斯语", "fa-IR", "arabic", "persian,farsi,fa,波斯文"],
+  ["ro", "罗马尼亚语", "ro-RO", "latin", "romanian,ro,罗马尼亚文"],
+  ["hu", "匈牙利语", "hu-HU", "latin", "hungarian,hu,匈牙利文"],
+  ["ca", "加泰罗尼亚语", "ca-ES", "latin", "catalan,ca,加泰罗尼亚文"],
+  ["ta", "泰米尔语", "ta-IN", "tamil", "tamil,ta,泰米尔文"],
+  ["bn", "孟加拉语", "bn-BD", "bengali", "bengali,bangla,bn,孟加拉文"],
+  ["ur", "乌尔都语", "ur-PK", "arabic", "urdu,ur,乌尔都文"],
+  ["fil", "菲律宾语", "fil-PH", "latin", "filipino,tagalog,fil,tl,他加禄语,菲律宾文"]
+];
+
+var LT_LANG_BY_KEY = new Map();
+var LT_LANG_BY_ALIAS = new Map();
+var LT_LANG_TAGS = {};
+for (var ltLi = 0; ltLi < LT_LANGS.length; ltLi++) {
+  var ltRow = LT_LANGS[ltLi];
+  var ltDef = { key: ltRow[0], name: ltRow[1], tag: ltRow[2], script: ltRow[3] };
+  LT_LANG_BY_KEY.set(ltDef.key, ltDef);
+  LT_LANG_BY_KEY.set(ltDef.name.toLowerCase(), ltDef);
+  LT_LANG_BY_KEY.set(ltDef.tag.toLowerCase(), ltDef);
+  LT_LANG_TAGS[ltDef.key] = ltDef.tag;
+  var ltAliases = String(ltRow[4] || "").split(",");
+  for (var ltAi = 0; ltAi < ltAliases.length; ltAi++) {
+    var ltAlias = ltAliases[ltAi].trim().toLowerCase().replace(/\s+/g, "");
+    if (ltAlias) LT_LANG_BY_ALIAS.set(ltAlias, ltDef);
+  }
+}
+
+var LT_SPEECH_KEYS = new Set(LT_LANGS.map(function (r) { return r[0]; }));
+
+function ltLangDefOf(lang) {
+  var raw = String(lang || "").trim();
+  if (!raw) return null;
+  var key = raw.toLowerCase().replace(/\s+/g, "");
+  return LT_LANG_BY_ALIAS.get(key) || LT_LANG_BY_KEY.get(key) || null;
+}
+
+function ltLangKeyOf(lang) {
+  var def = ltLangDefOf(lang);
+  return def ? def.key : "";
+}
+
+function ltScriptOfKey(key) {
+  var def = LT_LANG_BY_KEY.get(String(key || ""));
+  return def ? def.script : "";
+}
+
+function ltScriptOf(lang) {
+  var def = ltLangDefOf(lang);
+  return def ? def.script : "";
+}
+
+var LT_SCRIPT_RE = {
+  han: /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/g,
+  kana: /[\u3040-\u30ff\u31f0-\u31ff]/g,
+  hangul: /[\uac00-\ud7af\u1100-\u11ff]/g,
+  latin: /[A-Za-z\u00c0-\u024f\u1e00-\u1eff]/g,
+  cyrillic: /[\u0400-\u04ff\u0500-\u052f]/g,
+  arabic: /[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff\ufb50-\ufdff\ufe70-\ufeff]/g,
+  devanagari: /[\u0900-\u097f]/g,
+  thai: /[\u0e00-\u0e7f]/g,
+  hebrew: /[\u0590-\u05ff]/g,
+  greek: /[\u0370-\u03ff\u1f00-\u1fff]/g,
+  bengali: /[\u0980-\u09ff]/g,
+  tamil: /[\u0b80-\u0bff]/g
+};
+var LT_SCRIPT_ORDER = ["kana", "hangul", "han", "cyrillic", "arabic", "hebrew",
+  "greek", "devanagari", "thai", "bengali", "tamil", "latin"];
+var LT_KEY_BY_SCRIPT = {
+  han: "zh", kana: "ja", hangul: "ko", latin: "en", cyrillic: "ru",
+  arabic: "ar", devanagari: "hi", thai: "th", hebrew: "he", greek: "el",
+  bengali: "bn", tamil: "ta"
+};
+
+function ltCountScript(text, script) {
+  var re = LT_SCRIPT_RE[script];
+  if (!re) return 0;
+  re.lastIndex = 0;
+  return (String(text || "").match(re) || []).length;
+}
+
+function ltDetectScript(text) {
+  var best = "";
+  var max = 0;
+  for (var i = 0; i < LT_SCRIPT_ORDER.length; i++) {
+    var s = LT_SCRIPT_ORDER[i];
+    var n = ltCountScript(text, s);
+    if (n > max) { max = n; best = s; }
+  }
+  return max ? best : "";
+}
+
+// 是否属于某种文字系统；中文与日文共用汉字，用假名/谚文区分。
+// 空 script 视为「匹配」（background 的旧语义），content 用 ltMatchesScript 取反。
+function ltHasScript(text, script) {
+  if (!script) return true;
+  if (script === "kana") {
+    return ltCountScript(text, "kana") > 0 || ltCountScript(text, "han") > 0;
+  }
+  if (script === "han") {
+    var kana = ltCountScript(text, "kana");
+    return ltCountScript(text, "han") > 0 && (!kana || ltCountScript(text, "hangul") > 0);
+  }
+  return ltCountScript(text, script) > 0;
+}
+
+function ltMatchesScript(text, script) {
+  if (!script) return false;
+  return ltHasScript(text, script);
+}
+
+// 语言标签 → 设置里保存的音色语言 key（zh-TW 与 zh 分开；未知语言保留 base）
+function ltSpeechKeyOf(lang) {
+  var t = String(lang || "").trim().toLowerCase().replace(/_/g, "-");
+  if (!t) return "";
+  var base = t.split("-")[0];
+  if (!base) return "";
+  if (base === "en") return "en";
+  if (base === "zh" || base === "cmn" || base === "yue") {
+    return /-(tw|hk|mo)($|-)/.test(t) || /-hant/.test(t) || base === "yue" ? "zh-TW" : "zh";
+  }
+  return base;
+}
+
+// 系统玩具音色（Albert、Bells、Zarvox 等），content / options 共用
+var LT_NOVELTY_VOICES = new Set([
+  "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged",
+  "good news", "hysterical", "jester", "organ", "pipe organ", "superstar",
+  "trinoids", "whisper", "wobble", "zarvox"
+]);
+
+function ltLocalBaseName(name) {
+  return String(name || "")
+    .replace(/^com\.apple\.speech\.synthesis\.voice\./i, "")
+    .replace(/\s*[（(][^）)]*[）)]\s*$/, "")
+    .trim()
+    .toLowerCase();
+}
+
 var LT_EN = {
   // ---- 右键菜单 / 快捷键 ----
   "翻译当前页面": "Translate this page",
@@ -355,6 +524,7 @@ var LT_EN = {
   "本机语音不可用：没读到系统音色，请改用接口发音": "System speech unavailable: no system voices; use API or Edge voices",
   "本机没有「{lang}」音色，建议改用 Edge 或接口发音": "No system voice for {lang}; try Edge or API voices",
   "本机没有英文音色，建议改用 Edge 或接口发音": "No English system voice; try Edge or API voices",
+  "接口发音没有「{lang}」音色，临时改用 Edge 发音": "No API voice for {lang}; using the Edge voice for now",
   "发音失败：{err}": "Speech failed: {err}",
 
   // ---- 页内 UI：悬停卡 ----
@@ -464,6 +634,7 @@ var LT_EN = {
   "（同美音）": "(same as US)",
   "（默认 Sonia）": "(Sonia by default)",
   "（未选音色）": "(no voice selected)",
+  "（自动选择）": "(auto)",
   "（该语言暂无音色）": "(no voices for this language)",
   "（先拉取音色列表）": "(fetch the voice list first)",
   "（默认 Jenny）": "(Jenny by default)",
@@ -529,6 +700,7 @@ var LT_EN = {
   "Edge 连接超时": "Edge connection timed out",
   "Edge 连不上": "Cannot reach Edge",
   "Edge 握手被拒绝": "Edge handshake rejected",
+  "Edge 连接被断开": "Edge connection dropped",
   "没有要朗读的文本": "Nothing to read",
   "Edge 合成超时": "Edge synthesis timed out",
   "Edge 返回了空音频": "Edge returned empty audio",
@@ -540,6 +712,30 @@ var LT_EN = {
   "接口地址格式无效，请填写完整 http:// 或 https:// 地址": "Invalid endpoint URL; enter a full http:// or https:// address",
   "接口地址仅支持 http:// 或 https:// 协议": "The endpoint must use http:// or https://",
   "请先在设置页填写模型名": "Set the model name in the settings page first",
+  "请先在设置页填写发音模型": "Set the speech model in the settings page first",
+  "请先在设置页填写发音模型（如 tts-1 或 gpt-4o-mini-tts）": "Set the speech model in the settings page first (e.g. tts-1 or gpt-4o-mini-tts)",
+  "请先在设置页填写接口地址或发音接口地址": "Set the endpoint (or speech endpoint) in the settings page first",
+  "还没有选择「{lang}」的接口音色：请在设置页拉取音色列表后保存，或改用 Edge / 本机发音":
+    "No API voice selected for {lang}: fetch the voice list in the settings page and save, or use Edge / system speech",
+  "还没有选择接口音色：请先在设置页拉取音色列表，再选美音音色":
+    "No API voice selected: fetch the voice list in the settings page, then pick a US voice",
+  "发音请求超时（30 秒）": "Speech request timed out (30s)",
+  "发音接口返回的是网页，不是音频（状态 {status}）。请检查发音接口地址是否指向 /v1/audio/speech":
+    "The speech API returned a web page instead of audio (status {status}). Check that the speech endpoint points to /v1/audio/speech",
+  "发音接口返回的不是音频": "The speech API did not return audio",
+  "请求超时": "Request timed out",
+  "连不上 {url}": "Cannot reach {url}",
+  "连不上 {url}。请检查发音接口地址和服务端状态": "Cannot reach {url}. Check the speech endpoint and the server status",
+  "连不上 {url}。请检查设置里的接口地址和服务端状态": "Cannot reach {url}. Check the endpoint in the settings page and the server status",
+  "语音接口鉴权失败（{status}）。请检查发音 API Key": "Speech API authentication failed ({status}). Check the speech API key",
+  "接口返回了网页，不是音色列表": "The API returned a web page instead of a voice list",
+  "返回内容不是 JSON": "The response is not JSON",
+  "接口报错": "The API reported an error",
+  "返回的音色列表是空的": "The returned voice list is empty",
+  "接口没有提供音色列表": "The API provided no voice list",
+  "拉取模型列表超时（15 秒）": "Fetching the model list timed out (15s)",
+  "接口返回的是网页而不是 JSON，可能被登录页或代理拦截。请检查接口地址、鉴权配置与服务端日志":
+    "The API returned a web page instead of JSON (possibly a login page or proxy). Check the endpoint, credentials and server logs",
   "（拿到的是 HTML 网页而非 JSON：前面挡着登录/拦截页，Bearer 头过不去）": " (got an HTML page instead of JSON: a login or block page is in the way, so the Bearer header did not get through)",
 
   // ---- 静态页面 ----

@@ -41,15 +41,17 @@ Plain HTML/CSS/JS, no build step.
 | File | Purpose |
 |---|---|
 | `manifest.json` | MV3 configuration, permissions and keyboard shortcut |
-| `i18n.js` | Chinese/English string tables and language resolution (interface language follows the browser by default) |
+| `i18n.js` | Chinese/English string tables, settings defaults and the language catalog (interface language follows the browser by default) |
+| `edge-tts.js` | Edge speech protocol (connection, SSML, chunked audio), shared by the worker and the page |
 | `background.js` | Service worker: model protocol compatibility, streaming, cache, TTS and context menus |
 | `content.js` / `content.css` | Page text extraction and translation injection, explanation panel, assistant, hover card and audio player (with dark mode) |
 | `popup.html` / `popup.js` | Extension popup |
 | `options.html` / `options.js` | Options page |
 
-> **Development note**: after editing the code, click "Reload" on the extension card and refresh the target page. A quick syntax check is available:
+> **Development note**: after editing the code, click "Reload" on the extension card and refresh the target page. Syntax check and the zero-dependency self-check:
 > ```bash
-> for f in i18n.js background.js content.js options.js popup.js; do node --check "$f" || exit 1; done
+> for f in i18n.js edge-tts.js background.js content.js options.js popup.js; do node --check "$f" || exit 1; done
+> node tests/self-check.js
 > ```
 
 ## Privacy and caveats

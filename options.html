@@ -110,6 +110,23 @@
     background: var(--bg);
     box-shadow: 0 -10px 18px -14px rgba(0, 0, 0, 0.45);
   }
+
+  /* 键盘聚焦：只在 Tab 进入时画圈，鼠标点击沿用 hover 反馈 */
+  button:focus-visible,
+  .seg:has(input:focus-visible),
+  a:focus-visible {
+    outline: 2px solid var(--muted);
+    outline-offset: 2px;
+  }
+
+  /* 窄屏（分屏 / 小窗口）：收紧留白，行内按钮换行 */
+  @media (max-width: 560px) {
+    body { padding: 22px 12px 18px; }
+    .card { padding: 16px 14px 4px; border-radius: 10px; }
+    .row { flex-wrap: wrap; }
+    .row > .fit { flex: 1 1 100%; }
+    .actionbar { padding: 12px 0 8px; }
+  }
   #status { flex: 1; min-width: 180px; font-size: 13px; color: var(--ok); }
   #status.err { color: var(--err); }
   #previewTip { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
@@ -251,8 +268,8 @@
         <button id="previewUK" type="button" class="fit" data-i18n>试听英音</button>
         <button id="checkVoices" type="button" class="fit" data-i18n>检测两个音</button>
       </div>
-      <div class="note" id="voiceState"></div>
-      <div class="note" id="previewTip"></div>
+      <div class="note" id="voiceState" role="status" aria-live="polite"></div>
+      <div class="note" id="previewTip" role="status" aria-live="polite"></div>
     </div>
 
     <div class="field">
@@ -295,7 +312,7 @@
       <div class="field">
         <div class="row" style="align-items:center">
           <button id="fetchVoices" type="button" class="fit" data-i18n>拉取音色列表</button>
-          <span id="voiceTip" style="flex:1;min-width:0;font-size:12px;color:var(--muted)"></span>
+          <span id="voiceTip" role="status" aria-live="polite" style="flex:1;min-width:0;font-size:12px;color:var(--muted)"></span>
         </div>
       </div>
     </div>
@@ -334,7 +351,7 @@
     <button id="save" class="primary" data-i18n>保存</button>
     <button id="test" data-i18n>测试连接</button>
     <button id="clear" data-i18n>清空缓存（翻译 + 解析）</button>
-    <div id="status"></div>
+    <div id="status" role="status" aria-live="polite"></div>
   </div>
 </div>
 

@@ -49,15 +49,17 @@
 | 文件 | 说明 |
 |---|---|
 | `manifest.json` | MV3 配置、权限与快捷键 |
-| `i18n.js` | 中英文案表与语言解析（界面语言默认跟随浏览器） |
+| `i18n.js` | 中英文案表、设置默认值与语言目录（界面语言默认跟随浏览器） |
+| `edge-tts.js` | Edge 发音协议（建连、SSML、分片收流），后台与页面共用 |
 | `background.js` | Service Worker：模型协议兼容、流式传输、缓存、TTS 与右键菜单 |
 | `content.js` / `content.css` | 页面文本采集与译文注入、解析面板、翻译助手、悬停小卡与播放器（含暗色模式） |
 | `popup.html` / `popup.js` | 扩展弹窗 |
 | `options.html` / `options.js` | 设置页 |
 
-> **开发提示**：修改代码后需在扩展管理页点击「重新加载」并刷新目标网页。可用以下命令做语法检查：
+> **开发提示**：修改代码后需在扩展管理页点击「重新加载」并刷新目标网页。语法检查与零依赖自检：
 > ```bash
-> for f in i18n.js background.js content.js options.js popup.js; do node --check "$f" || exit 1; done
+> for f in i18n.js edge-tts.js background.js content.js options.js popup.js; do node --check "$f" || exit 1; done
+> node tests/self-check.js
 > ```
 
 ## 隐私与说明

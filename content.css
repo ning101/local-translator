@@ -1753,3 +1753,31 @@
 .lt-md .lt-md-ol {
   list-style: decimal outside !important;
 }
+
+/* 键盘操作：只在键盘聚焦时画焦点圈，鼠标点击不显示 */
+.lt-explain button:focus-visible,
+.lt-chat button:focus-visible,
+.lt-mini button:focus-visible,
+.lt-sel-btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
+  outline-offset: 2px;
+}
+
+/* 系统要求降低动效时：去掉弹入 / 呼吸动画，只保留颜色变化 */
+@media (prefers-reduced-motion: reduce) {
+  .lt-explain,
+  .lt-chat,
+  .lt-mini,
+  .lt-sel-btn,
+  .lt-loading::after,
+  .lt-pl-dot,
+  .lt-chat-thinking::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  .lt-explain.is-closing,
+  .lt-chat.is-closing,
+  .lt-mini.is-closing {
+    opacity: 0;
+  }
+}

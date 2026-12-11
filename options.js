@@ -8,98 +8,54 @@ const DEFAULTS = Object.assign({}, LT_DEFAULTS);
 const SOURCES = ["api", "edge", "local"];
 const SOURCE_NAMES = { api: "接口发音", edge: "Edge 发音", local: "本机系统发音" };
 
-// 翻译与发音共用的语言目录。key 用于保存音色表，label 是保存到
-// sourceLang / targetLang 的规范名称，tag 用于发音，script 用于文字系统判断。
-const LANGS = [
-  {
-    key: "zh", label: "中文", tag: "zh-CN", script: "han",
-    alias: "chinese,zh,zh-cn,zh-hans,mandarin,简体中文,简体,汉语,漢語,普通话",
-    edge: [
-      "zh-CN-XiaoxiaoNeural", "zh-CN-XiaoyiNeural", "zh-CN-YunjianNeural",
-      "zh-CN-YunxiNeural", "zh-CN-YunxiaNeural", "zh-CN-YunyangNeural",
-      "zh-CN-liaoning-XiaobeiNeural", "zh-CN-shaanxi-XiaoniNeural"
-    ]
-  },
-  {
-    key: "zh-TW", label: "繁体中文", tag: "zh-TW", script: "han",
-    alias: "zh-tw,zh-hant,traditionalchinese,繁體中文,繁体,繁體",
-    edge: [
-      "zh-TW-HsiaoChenNeural", "zh-TW-HsiaoYuNeural", "zh-TW-YunJheNeural",
-      "zh-HK-HiuGaaiNeural", "zh-HK-HiuMaanNeural", "zh-HK-WanLungNeural"
-    ]
-  },
-  { key: "en", label: "英文", tag: "en-US", script: "latin", alias: "english,en,en-us,en-gb,英语,英語" },
-  { key: "ja", label: "日文", tag: "ja-JP", script: "kana", alias: "japanese,ja,日语,日本語", edge: ["ja-JP-NanamiNeural", "ja-JP-KeitaNeural"] },
-  { key: "ko", label: "韩文", tag: "ko-KR", script: "hangul", alias: "korean,ko,韩语,한국어", edge: ["ko-KR-SunHiNeural", "ko-KR-InJoonNeural", "ko-KR-HyunsuMultilingualNeural"] },
-  {
-    key: "fr", label: "法语", tag: "fr-FR", script: "latin", alias: "french,fr,法文",
-    edge: ["fr-FR-DeniseNeural", "fr-FR-EloiseNeural", "fr-FR-HenriNeural", "fr-FR-RemyMultilingualNeural", "fr-FR-VivienneMultilingualNeural"]
-  },
-  {
-    key: "de", label: "德语", tag: "de-DE", script: "latin", alias: "german,de,德文",
-    edge: ["de-DE-KatjaNeural", "de-DE-AmalaNeural", "de-DE-ConradNeural", "de-DE-KillianNeural", "de-DE-FlorianMultilingualNeural", "de-DE-SeraphinaMultilingualNeural"]
-  },
-  { key: "es", label: "西班牙语", tag: "es-ES", script: "latin", alias: "spanish,es,西语,西班牙文", edge: ["es-ES-ElviraNeural", "es-ES-AlvaroNeural", "es-ES-XimenaNeural"] },
-  {
-    key: "pt", label: "葡萄牙语", tag: "pt-PT", script: "latin", alias: "portuguese,pt,葡语,葡萄牙文",
-    edge: ["pt-PT-RaquelNeural", "pt-PT-DuarteNeural", "pt-BR-FranciscaNeural", "pt-BR-AntonioNeural", "pt-BR-ThalitaMultilingualNeural"]
-  },
-  {
-    key: "it", label: "意大利语", tag: "it-IT", script: "latin", alias: "italian,it,意语,意大利文",
-    edge: ["it-IT-ElsaNeural", "it-IT-IsabellaNeural", "it-IT-DiegoNeural", "it-IT-GiuseppeMultilingualNeural"]
-  },
-  { key: "ru", label: "俄语", tag: "ru-RU", script: "cyrillic", alias: "russian,ru,俄文", edge: ["ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural"] },
-  { key: "ar", label: "阿拉伯语", tag: "ar-SA", script: "arabic", alias: "arabic,ar,阿语,阿拉伯文", edge: ["ar-SA-ZariyahNeural", "ar-SA-HamedNeural", "ar-EG-SalmaNeural", "ar-EG-ShakirNeural"] },
-  { key: "hi", label: "印地语", tag: "hi-IN", script: "devanagari", alias: "hindi,hi,印地文", edge: ["hi-IN-SwaraNeural", "hi-IN-MadhurNeural"] },
-  { key: "th", label: "泰语", tag: "th-TH", script: "thai", alias: "thai,th,泰文", edge: ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"] },
-  { key: "vi", label: "越南语", tag: "vi-VN", script: "latin", alias: "vietnamese,vi,越语,越南文", edge: ["vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural"] },
-  { key: "id", label: "印尼语", tag: "id-ID", script: "latin", alias: "indonesian,id,印度尼西亚语,印尼文", edge: ["id-ID-GadisNeural", "id-ID-ArdiNeural"] },
-  { key: "ms", label: "马来语", tag: "ms-MY", script: "latin", alias: "malay,ms,马来文", edge: ["ms-MY-YasminNeural", "ms-MY-OsmanNeural"] },
-  { key: "nl", label: "荷兰语", tag: "nl-NL", script: "latin", alias: "dutch,nl,荷兰文", edge: ["nl-NL-ColetteNeural", "nl-NL-FennaNeural", "nl-NL-MaartenNeural"] },
-  { key: "pl", label: "波兰语", tag: "pl-PL", script: "latin", alias: "polish,pl,波兰文", edge: ["pl-PL-ZofiaNeural", "pl-PL-MarekNeural"] },
-  { key: "tr", label: "土耳其语", tag: "tr-TR", script: "latin", alias: "turkish,tr,土耳其文", edge: ["tr-TR-EmelNeural", "tr-TR-AhmetNeural"] },
-  { key: "uk", label: "乌克兰语", tag: "uk-UA", script: "cyrillic", alias: "ukrainian,uk,乌克兰文", edge: ["uk-UA-PolinaNeural", "uk-UA-OstapNeural"] },
-  { key: "cs", label: "捷克语", tag: "cs-CZ", script: "latin", alias: "czech,cs,捷克文", edge: ["cs-CZ-VlastaNeural", "cs-CZ-AntoninNeural"] },
-  { key: "sv", label: "瑞典语", tag: "sv-SE", script: "latin", alias: "swedish,sv,瑞典文", edge: ["sv-SE-SofieNeural", "sv-SE-MattiasNeural"] },
-  { key: "da", label: "丹麦语", tag: "da-DK", script: "latin", alias: "danish,da,丹麦文", edge: ["da-DK-ChristelNeural", "da-DK-JeppeNeural"] },
-  { key: "nb", label: "挪威语", tag: "nb-NO", script: "latin", alias: "norwegian,nb,no,挪威文", edge: ["nb-NO-IselinNeural", "nb-NO-FinnNeural"] },
-  { key: "fi", label: "芬兰语", tag: "fi-FI", script: "latin", alias: "finnish,fi,芬兰文", edge: ["fi-FI-SelmaNeural", "fi-FI-NooraNeural", "fi-FI-HarriNeural"] },
-  { key: "el", label: "希腊语", tag: "el-GR", script: "greek", alias: "greek,el,希腊文", edge: ["el-GR-AthinaNeural", "el-GR-NestorasNeural"] },
-  { key: "he", label: "希伯来语", tag: "he-IL", script: "hebrew", alias: "hebrew,he,iw,希伯来文", edge: ["he-IL-HilaNeural", "he-IL-AvriNeural"] },
-  { key: "fa", label: "波斯语", tag: "fa-IR", script: "arabic", alias: "persian,farsi,fa,波斯文", edge: ["fa-IR-DilaraNeural", "fa-IR-FaridNeural"] },
-  { key: "ro", label: "罗马尼亚语", tag: "ro-RO", script: "latin", alias: "romanian,ro,罗马尼亚文", edge: ["ro-RO-AlinaNeural", "ro-RO-EmilNeural"] },
-  { key: "hu", label: "匈牙利语", tag: "hu-HU", script: "latin", alias: "hungarian,hu,匈牙利文", edge: ["hu-HU-NoemiNeural", "hu-HU-TamasNeural"] },
-  { key: "ca", label: "加泰罗尼亚语", tag: "ca-ES", script: "latin", alias: "catalan,ca,加泰罗尼亚文", edge: ["ca-ES-AlbaNeural", "ca-ES-EnricNeural"] },
-  { key: "ta", label: "泰米尔语", tag: "ta-IN", script: "tamil", alias: "tamil,ta,泰米尔文", edge: ["ta-IN-PallaviNeural", "ta-IN-ValluvarNeural"] },
-  { key: "bn", label: "孟加拉语", tag: "bn-BD", script: "bengali", alias: "bengali,bangla,bn,孟加拉文", edge: ["bn-BD-NabanitaNeural", "bn-BD-PradeepNeural"] },
-  { key: "ur", label: "乌尔都语", tag: "ur-PK", script: "arabic", alias: "urdu,ur,乌尔都文", edge: ["ur-PK-AsadNeural", "ur-PK-UzmaNeural"] },
-  { key: "fil", label: "菲律宾语", tag: "fil-PH", script: "latin", alias: "filipino,tagalog,fil,tl,他加禄语,菲律宾文", edge: ["fil-PH-BlessicaNeural"] }
-];
+// 语言目录（key / 名称 / 发音标签 / 文字系统 / 别名）统一来自 i18n.js 的 LT_LANGS，
+// 设置页只额外补一份 Edge 在线音色表，避免与 background / content 各存一份后字段漂移。
+const EDGE_LANG_VOICES = {
+  zh: ["zh-CN-XiaoxiaoNeural","zh-CN-XiaoyiNeural","zh-CN-YunjianNeural","zh-CN-YunxiNeural","zh-CN-YunxiaNeural","zh-CN-YunyangNeural","zh-CN-liaoning-XiaobeiNeural","zh-CN-shaanxi-XiaoniNeural"],
+  "zh-TW": ["zh-TW-HsiaoChenNeural","zh-TW-HsiaoYuNeural","zh-TW-YunJheNeural","zh-HK-HiuGaaiNeural","zh-HK-HiuMaanNeural","zh-HK-WanLungNeural"],
+  ja: ["ja-JP-NanamiNeural","ja-JP-KeitaNeural"],
+  ko: ["ko-KR-SunHiNeural","ko-KR-InJoonNeural","ko-KR-HyunsuMultilingualNeural"],
+  fr: ["fr-FR-DeniseNeural","fr-FR-EloiseNeural","fr-FR-HenriNeural","fr-FR-RemyMultilingualNeural","fr-FR-VivienneMultilingualNeural"],
+  de: ["de-DE-KatjaNeural","de-DE-AmalaNeural","de-DE-ConradNeural","de-DE-KillianNeural","de-DE-FlorianMultilingualNeural","de-DE-SeraphinaMultilingualNeural"],
+  es: ["es-ES-ElviraNeural","es-ES-AlvaroNeural","es-ES-XimenaNeural"],
+  pt: ["pt-PT-RaquelNeural","pt-PT-DuarteNeural","pt-BR-FranciscaNeural","pt-BR-AntonioNeural","pt-BR-ThalitaMultilingualNeural"],
+  it: ["it-IT-ElsaNeural","it-IT-IsabellaNeural","it-IT-DiegoNeural","it-IT-GiuseppeMultilingualNeural"],
+  ru: ["ru-RU-SvetlanaNeural","ru-RU-DmitryNeural"],
+  ar: ["ar-SA-ZariyahNeural","ar-SA-HamedNeural","ar-EG-SalmaNeural","ar-EG-ShakirNeural"],
+  hi: ["hi-IN-SwaraNeural","hi-IN-MadhurNeural"],
+  th: ["th-TH-PremwadeeNeural","th-TH-NiwatNeural"],
+  vi: ["vi-VN-HoaiMyNeural","vi-VN-NamMinhNeural"],
+  id: ["id-ID-GadisNeural","id-ID-ArdiNeural"],
+  ms: ["ms-MY-YasminNeural","ms-MY-OsmanNeural"],
+  nl: ["nl-NL-ColetteNeural","nl-NL-FennaNeural","nl-NL-MaartenNeural"],
+  pl: ["pl-PL-ZofiaNeural","pl-PL-MarekNeural"],
+  tr: ["tr-TR-EmelNeural","tr-TR-AhmetNeural"],
+  uk: ["uk-UA-PolinaNeural","uk-UA-OstapNeural"],
+  cs: ["cs-CZ-VlastaNeural","cs-CZ-AntoninNeural"],
+  sv: ["sv-SE-SofieNeural","sv-SE-MattiasNeural"],
+  da: ["da-DK-ChristelNeural","da-DK-JeppeNeural"],
+  nb: ["nb-NO-IselinNeural","nb-NO-FinnNeural"],
+  fi: ["fi-FI-SelmaNeural","fi-FI-NooraNeural","fi-FI-HarriNeural"],
+  el: ["el-GR-AthinaNeural","el-GR-NestorasNeural"],
+  he: ["he-IL-HilaNeural","he-IL-AvriNeural"],
+  fa: ["fa-IR-DilaraNeural","fa-IR-FaridNeural"],
+  ro: ["ro-RO-AlinaNeural","ro-RO-EmilNeural"],
+  hu: ["hu-HU-NoemiNeural","hu-HU-TamasNeural"],
+  ca: ["ca-ES-AlbaNeural","ca-ES-EnricNeural"],
+  ta: ["ta-IN-PallaviNeural","ta-IN-ValluvarNeural"],
+  bn: ["bn-BD-NabanitaNeural","bn-BD-PradeepNeural"],
+  ur: ["ur-PK-AsadNeural","ur-PK-UzmaNeural"],
+  fil: ["fil-PH-BlessicaNeural"]
+};
 
-const SPEECH_LANGS = LANGS.map((l) => ({ key: l.key, label: l.label }));
+const SPEECH_LANGS = LT_LANGS.map((r) => ({ key: r[0], label: r[1] }));
 const SPEECH_LABEL = {};
-for (const l of SPEECH_LANGS) SPEECH_LABEL[l.key] = l.label;
-const SPEECH_KEYS = new Set(SPEECH_LANGS.map((l) => l.key));
-const LANG_TAGS = {};
-for (const l of LANGS) LANG_TAGS[l.key] = l.tag;
-const LANG_BY_NAME = new Map();
-for (const l of LANGS) {
-  LANG_BY_NAME.set(l.label.toLowerCase(), l.key);
-  LANG_BY_NAME.set(l.key.toLowerCase(), l.key);
-  LANG_BY_NAME.set(l.tag.toLowerCase(), l.key);
-  for (const a of String(l.alias || "").split(",")) {
-    const k = a.trim().toLowerCase().replace(/\s+/g, "");
-    if (k) LANG_BY_NAME.set(k, l.key);
-  }
-}
+for (const r of LT_LANGS) SPEECH_LABEL[r[0]] = r[1];
+const SPEECH_KEYS = LT_SPEECH_KEYS;
+const LANG_TAGS = LT_LANG_TAGS;
 
 // 语言名称 / 代码 → 规范 key；不在目录里的返回空串
-function langKeyOfName(v) {
-  const raw = String(v || "").trim();
-  if (!raw) return "";
-  const hit = LANG_BY_NAME.get(raw.toLowerCase().replace(/\s+/g, ""));
-  return hit || "";
-}
+const langKeyOfName = ltLangKeyOf;
 
 // Edge 神经音色。Alfie / Elliot / Noemi 已不在 Edge 免费接口的在线列表里，
 // 保留它们会导致英音合成没有音频，这里只列实际可用的音色。
@@ -117,12 +73,6 @@ const EDGE_VOICES = {
     "en-GB-SoniaNeural", "en-GB-ThomasNeural"
   ]
 };
-
-// Edge 非英语音色（与 LANGS 一一对应）
-const EDGE_LANG_VOICES = {};
-for (const l of LANGS) {
-  if (l.edge && l.edge.length) EDGE_LANG_VOICES[l.key] = l.edge.slice();
-}
 
 const EDGE_ALL = new Set([
   ...EDGE_VOICES["en-US"],
@@ -269,23 +219,11 @@ function localVoices() {
   return (window.speechSynthesis && speechSynthesis.getVoices()) || [];
 }
 
-// macOS / iOS 自带的玩具音色与音效（Albert、Bells、Zarvox 等），读英文时明显不正常，不列出来
-const NOVELTY_VOICES = new Set([
-  "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged",
-  "good news", "hysterical", "jester", "organ", "pipe organ", "superstar",
-  "trinoids", "whisper", "wobble", "zarvox"
-]);
-
-function plainVoiceName(name) {
-  return String(name || "")
-    .replace(/^com\.apple\.speech\.synthesis\.voice\./i, "")
-    .replace(/\s*[（(][^）)]*[）)]\s*$/, "")
-    .trim();
-}
-
+// macOS / iOS 自带的玩具音色与音效（Albert、Bells、Zarvox 等），读英文时明显不正常，不列出来。
+// 名称归一化与列表来自 i18n.js，content.js 用同一份。
 function isOddVoice(name) {
-  const base = plainVoiceName(name).toLowerCase();
-  return !base || NOVELTY_VOICES.has(base);
+  const base = ltLocalBaseName(name);
+  return !base || LT_NOVELTY_VOICES.has(base);
 }
 
 function localNames(lang) {
@@ -367,6 +305,14 @@ function storedLangMap(obj) {
 
 let loadedSnapshot = "";
 
+// 切到接口发音时提示音色列表从哪来：用了缓存，还是配置变了要重拉
+function voiceCacheTip() {
+  if (voiceCacheStale) { voiceTip(ltT("接口配置已更改，请重新拉取音色列表"), true); return; }
+  if (apiVoices && apiVoices.length) {
+    voiceTip(ltT("已使用缓存的 {n} 个音色，配置未变无需重新拉取", { n: apiEntries().length }));
+  }
+}
+
 async function load() {
   const res = await new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: "getSettings" }, (r) => resolve(r || {}));
@@ -429,12 +375,7 @@ async function load() {
     langs: storedLangMap(s.localVoiceLangs)
   };
   showSource(src, false, preferredSpeechKey(s));
-  if (src === "api") {
-    if (voiceCacheStale) voiceTip(ltT("接口配置已更改，请重新拉取音色列表"), true);
-    else if (apiVoices && apiVoices.length) {
-      voiceTip(ltT("已使用缓存的 {n} 个音色，配置未变无需重新拉取", { n: apiEntries().length }));
-    }
-  }
+  if (src === "api") voiceCacheTip();
   updateBrowserLangHint(s.uiLang);
   loadedSnapshot = JSON.stringify(collect());
 }
@@ -684,14 +625,8 @@ const KOKORO_LANGS = { a: "en", b: "en", e: "es", f: "fr", h: "hi", i: "it", j: 
 
 // 任意标签/元数据 → 翻译支持的规范语言 key；不支持的返回空串
 function canonicalLang(v) {
-  const t = normalizeLangTag(v);
-  if (!t) return "";
-  const base = t.split("-")[0];
-  if (base === "en") return "en";
-  if (base === "zh" || base === "cmn" || base === "yue") {
-    return /-(tw|hk|mo)($|-)/.test(t) || /-hant/.test(t) || base === "yue" ? "zh-TW" : "zh";
-  }
-  return SPEECH_KEYS.has(base) ? base : "";
+  const key = ltSpeechKeyOf(normalizeLangTag(v));
+  return key && SPEECH_KEYS.has(key) ? key : "";
 }
 
 function looksLikeLangTag(v) {
@@ -773,9 +708,9 @@ function populateLangSelects() {
   src.innerHTML = "";
   tgt.innerHTML = "";
   addOption(src, "自动检测", ltT("源语言：{name}", { name: ltT("自动检测") }));
-  for (const l of LANGS) {
-    addOption(src, l.label, ltT("源语言：{name}", { name: ltLangLabel(l.label) }));
-    addOption(tgt, l.label, ltT("目标：{name}", { name: ltLangLabel(l.label) }));
+  for (const r of LT_LANGS) {
+    addOption(src, r[1], ltT("源语言：{name}", { name: ltLangLabel(r[1]) }));
+    addOption(tgt, r[1], ltT("目标：{name}", { name: ltLangLabel(r[1]) }));
   }
   if (keepSrc) src.value = keepSrc;
   if (keepTgt) tgt.value = keepTgt;
@@ -819,6 +754,24 @@ function setStored(src, which, value) {
     return;
   }
   voiceStore[src][which] = String(value || "").trim();
+}
+
+// 与运行时（content 的 apiVoiceFor / background 的 speechTTS）一致地取某语言的接口音色：
+// 先看已保存的选择，再看拉取列表时存下的候选（ttsVoiceCatalog），否则试听会误报「未选音色」。
+function apiVoiceForLang(key, lang) {
+  const saved = String(((voiceStore.api && voiceStore.api.langs) || {})[key] || "").trim();
+  if (saved) return saved;
+  const catalog = apiVoiceCatalog || {};
+  const tag = String(lang || "").trim();
+  for (const k of [key, tag]) {
+    const list = k ? (catalog[k] || catalog[String(k).toLowerCase()]) : null;
+    if (!Array.isArray(list)) continue;
+    for (const v of list) {
+      const id = String(v || "").trim();
+      if (id) return id;
+    }
+  }
+  return "";
 }
 
 function apiSplit(langCode) {
@@ -1024,7 +977,7 @@ function updateVoiceState() {
   const src = currentSource();
   const code = langKey();
   if (code !== "en") {
-    const v = getStored(src, "us");
+    const v = src === "api" ? apiVoiceForLang(code, langTagFor(code)) : getStored(src, "us");
     const parts = [ltT("{lang}音色：{voice}", {
       lang: langLabel(code),
       voice: v || ltT("（未选）")
@@ -1117,12 +1070,7 @@ function requestModels(settings, purpose) {
 
 function fillModelList(sel, input, ids, current, overwrite) {
   sel.innerHTML = "";
-  for (const id of ids) {
-    const opt = document.createElement("option");
-    opt.value = id;
-    opt.textContent = id;
-    sel.appendChild(opt);
-  }
+  for (const id of ids) addOption(sel, id, id);
   sel.style.display = ids.length ? "block" : "none";
   if (!ids.length) return "";
   const picked = ids.includes(current) ? current : ids[0];
@@ -1297,11 +1245,11 @@ async function preview(opts) {
     }
     const voice = key === "en"
       ? (lang === "en-GB" ? effective("api", "en-GB").value : effective("api", "en-US").value)
-      : String((voiceStore.api.langs || {})[key] || "").trim();
-    if (!voice) {
-      previewTip(key === "en"
-        ? ltT("接口发音还没选音色，先在下面点「拉取音色列表」")
-        : ltT("接口发音还没选「{lang}」音色，先拉取音色列表", { lang: langLabel(key) }), true);
+      : apiVoiceForLang(key, lang);
+    // 英文必须显式选音色；其他语言交给后台按同样规则解析（已保存 > 候选音色），
+    // 免得这里报「未选音色」而页面里其实能读出来
+    if (!voice && key === "en") {
+      previewTip(ltT("接口发音还没选音色，先在下面点「拉取音色列表」"), true);
       return;
     }
     const res = await apiRequest(sampleFor(lang), lang, s);
@@ -1315,7 +1263,7 @@ async function preview(opts) {
       await playUrl(objUrl, rate);
       if (stale()) return;
       const label = key === "en" ? (lang === "en-GB" ? ltT("英音") : ltT("美音")) : langLabel(key);
-      previewTip(label + " · " + ltT("接口发音") + " · " + voice + " · " + rate + "×");
+      previewTip(label + " · " + ltT("接口发音") + " · " + (voice || ltT("（自动选择）")) + " · " + rate + "×");
     } catch (e) {
       dropUrl(objUrl);
       previewTip(ltT("播放失败：{err}", { err: e.message || e }), true);
@@ -1404,8 +1352,8 @@ async function checkVoices() {
   setVoiceState(ltT("检测中…（不会播放）"));
 
   if (code !== "en") {
-    const name = getStored(src, "us");
     const tag = langTagFor(code);
+    const name = src === "api" ? apiVoiceForLang(code, tag) : getStored(src, "us");
     let text = "";
     if (src === "local") {
       await ensureVoices();
@@ -1520,12 +1468,7 @@ document.querySelectorAll('input[name="speechSource"]').forEach((el) => {
   el.addEventListener("change", () => {
     if (!el.checked) return;
     showSource(el.value, true);
-    if (el.value === "api") {
-      if (voiceCacheStale) voiceTip(ltT("接口配置已更改，请重新拉取音色列表"), true);
-      else if (apiVoices && apiVoices.length) {
-        voiceTip(ltT("已使用缓存的 {n} 个音色，配置未变无需重新拉取", { n: apiEntries().length }));
-      }
-    }
+    if (el.value === "api") voiceCacheTip();
   });
 });
 

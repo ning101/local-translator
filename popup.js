@@ -35,6 +35,7 @@ async function load() {
 function paintHover(on) {
   const btn = document.getElementById("hover");
   btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
   document.getElementById("hoverLabel").textContent =
     ltT("页面悬停约 1 秒弹卡片：{state}", { state: on ? ltT("开") : ltT("关") });
 }

@@ -3,24 +3,63 @@
 <head>
 <meta charset="utf-8" />
 <style>
-  body { width: 268px; margin: 0; padding: 14px; font: 13px/1.6 system-ui, "Segoe UI", sans-serif; color: #1a1a1a; background: #fff; }
+  :root {
+    --bg: #fff;
+    --text: #1a1a1a;
+    --muted: #666;
+    --faint: #8a8a86;
+    --line: #d8d8d4;
+    --chip: #f2f2ee;
+    --accent: #1f1f1f;
+    --accent-text: #fff;
+    --on-border: #2f6fed;
+    --on-text: #1b4fbe;
+    --on-bg: #f2f6ff;
+    --err: #b3261e;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17171c;
+      --text: #ececf1;
+      --muted: #a0a0a9;
+      --faint: #8b8b95;
+      --line: #33333b;
+      --chip: #24242b;
+      --accent: #ececf1;
+      --accent-text: #17171c;
+      --on-border: #7aa2ff;
+      --on-text: #b9ccff;
+      --on-bg: #1d2534;
+      --err: #ff8a80;
+      color-scheme: dark;
+    }
+  }
+  body { width: 268px; margin: 0; padding: 14px; font: 13px/1.6 system-ui, "Segoe UI", sans-serif; color: var(--text); background: var(--bg); }
   h1 { font-size: 13px; font-weight: 500; margin: 0 0 10px; }
   .row { display: flex; gap: 8px; margin-bottom: 10px; }
-  button { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid #d8d8d4; background: #fff; font: inherit; cursor: pointer; }
-  button.primary { background: #1f1f1f; color: #fff; border-color: #1f1f1f; }
+  button { flex: 1; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
   button:hover { opacity: 0.9; }
   button.toggle { width: 100%; margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
   button.toggle .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; flex: 0 0 auto; }
-  button.toggle.on { border-color: #2f6fed; color: #1b4fbe; background: #f2f6ff; }
-  button.toggle.on .dot { background: #2f6fed; }
-  label { display: block; font-size: 12px; color: #666; margin-bottom: 4px; }
-  select, input { width: 100%; padding: 6px 8px; border: 1px solid #d8d8d4; border-radius: 6px; font: inherit; box-sizing: border-box; }
-  .meta { margin-top: 10px; padding-top: 10px; border-top: 1px solid #eee; font-size: 12px; color: #666; word-break: break-all; }
-  .meta b { font-weight: 500; color: #1a1a1a; }
-  .tab-hint { display: none; font-size: 11px; color: #b3261e; margin: -4px 0 8px; }
+  button.toggle.on { border-color: var(--on-border); color: var(--on-text); background: var(--on-bg); }
+  button.toggle.on .dot { background: var(--on-border); }
+  label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  select, input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; color: var(--text); background: var(--bg); box-sizing: border-box; }
+  .meta { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); word-break: break-all; }
+  .meta b { font-weight: 500; color: var(--text); }
+  .hint { font-size: 11px; color: var(--faint); margin: -4px 0 10px; }
+  .tab-hint { display: none; font-size: 11px; color: var(--err); margin: -4px 0 8px; }
   button:disabled { opacity: 0.45; cursor: not-allowed; }
-  code { background: #f2f2ee; padding: 1px 4px; border-radius: 4px; font-size: 11px; }
+  /* 键盘聚焦：鼠标点击不画圈，Tab 进来才可见 */
+  button:focus-visible, select:focus-visible, a:focus-visible {
+    outline: 2px solid var(--on-border);
+    outline-offset: 2px;
+  }
+  code { background: var(--chip); padding: 1px 4px; border-radius: 4px; font-size: 11px; }
   a { color: #1a5fb4; }
+  @media (prefers-color-scheme: dark) { a { color: #8ab4f8; } }
 </style>
 </head>
 <body>
@@ -31,15 +70,15 @@
     <button id="translate" class="primary" data-i18n-title="整页一次性译完，进度条点一下可中途停止" title="整页一次性译完，进度条点一下可中途停止"><span data-i18n>翻译本页</span></button>
     <button id="assistant" data-i18n-title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问" title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问"><span data-i18n>翻译助手</span></button>
   </div>
-  <div id="tabHint" class="tab-hint"></div>
-  <div style="font-size:11px;color:#8a8a86;margin:-4px 0 10px">
+  <div id="tabHint" class="tab-hint" role="status" aria-live="polite"></div>
+  <div class="hint">
     <span data-i18n>快捷键</span> <code>Alt+T</code> <span data-i18n>切换翻译；译文中途点左下角状态条可停止。</span>
   </div>
 
 
-  <button id="hover" class="toggle">
+  <button id="hover" class="toggle" type="button" aria-pressed="false">
     <span id="hoverLabel">页面悬停约 1 秒弹卡片：关</span>
-    <span class="dot"></span>
+    <span class="dot" aria-hidden="true"></span>
   </button>
 
 
