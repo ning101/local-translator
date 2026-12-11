@@ -4,7 +4,7 @@
     "description": "Extension name shown in chrome://extensions and the store"
   },
   "appDesc": {
-    "message": "Bilingual web page translation and grammar explanation through your own local or self-hosted OpenAI-compatible model. Requests only go to the endpoint you configure; speech can fall back to an offline system voice.",
+    "message": "Translate pages and explain grammar using your own local or self-hosted OpenAI-compatible model. Text only goes to your endpoint.",
     "description": "Extension description"
   },
   "actionTitle": {

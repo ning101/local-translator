@@ -1,6 +1,6 @@
 # 隐私政策 / Privacy Policy
 
-**本地模型翻译（Local Model Translator）** · 最后更新：2026-12-08
+**本地模型翻译（Local Model Translator）** · 最后更新：2026-12-11
 
 ---
 
@@ -20,7 +20,7 @@
 | 使用「接口发音」朗读 | **你自己在设置页填写的发音接口**（`/v1/audio/speech`，可留空沿用翻译接口）；解析或悬停查询完成后会自动预取英音/美音音频 | 你自己 |
 | 使用「离线本机语音」朗读 | 不发出请求，由浏览器本机的语音引擎合成 | 不出设备 |
 
-翻译与解析时，被处理的文本（当前网页正文、你选中的句子或单词、你在助手里的输入）会连同你的提示词一起发给上表中对应的接口。**扩展开发者不会收到这些内容**，也没有任何中转服务器。
+翻译与解析时，被处理的文本（当前网页正文、你选中的句子或单词、你在助手里的输入，以及使用翻译助手时当前页面的标题与网址）会连同你的提示词一起发给上表中对应的接口。**扩展开发者不会收到这些内容**，也没有任何中转服务器。
 
 ### 本地保存的内容
 
@@ -70,7 +70,7 @@ This extension has no server of its own. It does not collect, report, or resell 
 | Speaking with the API voice | **The speech endpoint you enter in the options page** (`/v1/audio/speech`; falls back to your translation endpoint when left empty). British and American audio is prefetched after the explanation or hover lookup finishes | You |
 | Speaking with the offline system voice | Nowhere — synthesized by the browser's local engine | Stays on your device |
 
-When translating or explaining, the text being processed (page content, the sentence or word you selected, what you type into the assistant) is sent to the endpoint above together with your prompt. **The developer never receives this content**, and there is no relay server in between.
+When translating or explaining, the text being processed (page content, the sentence or word you selected, what you type into the assistant, and — when you use the assistant — the current page's title and URL) is sent to the endpoint above together with your prompt. **The developer never receives this content**, and there is no relay server in between.
 
 ### Stored locally, never uploaded
 
