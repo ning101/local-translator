@@ -2469,16 +2469,23 @@
 
   function ensureAudio() {
     if (audioEl) return audioEl;
-    const a = new Audio();
-    a.preload = "auto";
-    audioEl = a;
-    return a;
+    audioEl = blobMediaBlocked ? makeWaPlayer() : new Audio();
+    try { audioEl.preload = "auto"; } catch (e) {  }
+    return audioEl;
   }
 
   function ensurePlayerAudio() {
     if (playerAudio) return playerAudio;
-    const a = new Audio();
-    a.preload = "auto";
+    const a = blobMediaBlocked ? makeWaPlayer() : new Audio();
+    try { a.preload = "auto"; } catch (e) {  }
+    bindPlayerAudio(a);
+    playerAudio = a;
+    return a;
+  }
+
+  // 播放器的监听统一挂在这里：原生元素和 Web Audio 适配器的事件名一致，
+  // 换后端时重新挂一遍就能继续用同一套 UI 同步逻辑
+  function bindPlayerAudio(a) {
     a.addEventListener("timeupdate", syncPlayerUI);
     a.addEventListener("durationchange", syncPlayerUI);
     a.addEventListener("loadedmetadata", () => {
@@ -2494,8 +2501,6 @@
     a.addEventListener("pause", () => setPlayIcon(false));
     a.addEventListener("ended", () => { setPlayIcon(false); syncPlayerUI(); });
     a.addEventListener("seeked", () => syncPlayerUI());
-    playerAudio = a;
-    return a;
   }
 
   function playOn(a, url, withRate) {
@@ -2520,12 +2525,54 @@
       a.src = url;
       try { a.playbackRate = withRate ? ttsRate() : 1; } catch (e) {  }
       const p = a.play();
-      if (p && p.then) p.then(() => done(null)).catch(() => done(new Error("blocked")));
+      if (p && p.then) {
+        p.then(() => done(null)).catch((err) => {
+          const name = (err && err.name) || "";
+          // 只有自动播放策略拦下来的才提示「再点一次」；加载失败统一按取不到音频处理，
+          // 让上层能据此切到 Web Audio 再试一次
+          const msg = name === "NotAllowedError" || name === "AbortError" ? "blocked"
+            : (name === "NotSupportedError" ? "net" : ((err && err.message) || "net"));
+          done(new Error(msg));
+        });
+      }
     });
   }
 
-  function playUrl(url, withRate, el) {
-    return playOn(el || ensureAudio(), url, withRate);
+  // 朗读目标按调用位置区分，别把具体元素传进来：被 CSP 拦下切换后端后，
+  // 需要重新按位置取（新后端是另一个对象），拿旧引用会播放到废弃的元素上。
+  function speakTarget(slot) {
+    if (slot === "player") return ensurePlayerAudio();
+    if (slot === "mini") return miniAudioEl();
+    return ensureAudio();
+  }
+
+  // 从原生元素切到 Web Audio 时丢掉旧元素；空出来的位置由 ensure* 重新创建
+  function dropMediaEls() {
+    for (const a of [audioEl, playerAudio, miniAudio]) {
+      if (!a || a.ltWa) continue;
+      try {
+        a.pause();
+        a.removeAttribute("src");
+      } catch (e) {  }
+    }
+    audioEl = null;
+    playerAudio = null;
+    miniAudio = null;
+  }
+
+  // 页面 CSP 的 media-src 不含 blob: 时，<audio> 加载对象 URL 会立刻 error；
+  // 这种失败在正常站点上几乎只可能是 CSP，改走 Web Audio 重播一次，用户听不到中断。
+  async function playClip(clip, withRate, slot) {
+    if (blobMediaBlocked) return playOn(speakTarget(slot), clip.url, withRate);
+    try {
+      return await playOn(speakTarget(slot), clip.url, withRate);
+    } catch (e) {
+      if (!e || e.message === "blocked") throw e;
+      if (!clip.bytes || !/^blob:/i.test(clip.url)) throw e;
+      blobMediaBlocked = true;
+      dropMediaEls();
+      return playOn(speakTarget(slot), clip.url, withRate);
+    }
   }
 
   // 与设置页保持一致：本机音色过滤掉系统玩具音效；没指定音色时取该口音列表里第一个
@@ -2677,29 +2724,262 @@
   }
 
   const ttsCache = new Map();
+  // 对象 URL 对应的原始字节：页面 CSP 拦掉 blob: 媒体时，Web Audio 要靠它本地解码
+  const bytesByUrl = new Map();
   const TTS_CACHE_MAX = 24;
 
-  function blobUrlOf(b64, type) {
+  // 有些站点（GitHub / MDN / npm / ReadTheDocs 等）的 CSP 把媒体源限死，
+  // <audio src="blob:..."> 会被直接拦下。Web Audio 的 decodeAudioData 是本地解码，
+  // 不产生资源加载，media-src 管不到它，所以被拦过的页面之后都改走这条路。
+  let blobMediaBlocked = false;
+  let waCtx = null;
+
+  function audCtx() {
+    if (!waCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { waCtx = new AC(); } catch (e) { waCtx = null; }
+    }
+    // 不在用户手势里建出来的上下文会被挂起，顺手恢复；点击路径上调用即可解锁
+    if (waCtx && waCtx.state === "suspended") {
+      try { waCtx.resume().catch(() => {  }); } catch (e) {  }
+    }
+    return waCtx;
+  }
+
+  // 浏览器拦下 blob: 音频时会派发 securitypolicyviolation，用它确认是页面的
+  // media-src 在拦，而不是解码或网络问题，免得把故障归错地方
+  document.addEventListener("securitypolicyviolation", (e) => {
+    if (blobMediaBlocked || !e) return;
+    const directive = String(e.violatedDirective || e.effectiveDirective || "");
+    if (!/^media-src/.test(directive)) return;
+    if (!/^blob:/i.test(String(e.blockedURI || ""))) return;
+    blobMediaBlocked = true;
+  }, true);
+
+  // 用最小的媒体元素接口包一层 Web Audio，播放器 / 词卡 / 词句朗读都不用改：
+  // duration、currentTime、paused、ended、playbackRate、play()、pause() 和事件照旧。
+  function makeWaPlayer() {
+    const listeners = {};
+    let buf = null;
+    let bufUrl = "";
+    let src = "";
+    let node = null;
+    let rate = 1;
+    let offset = 0;
+    let startedAt = 0;
+    let playing = false;
+    let ended = false;
+    let tick = null;
+
+    const emit = (type) => {
+      const list = listeners[type];
+      if (!list || !list.length) return;
+      for (const it of list.slice()) {
+        if (it.once) p.removeEventListener(type, it.fn);
+        try { it.fn({ type, target: p }); } catch (e) {  }
+      }
+    };
+
+    const position = () => {
+      if (!node) return offset;
+      const ctx = audCtx();
+      const raw = ctx ? (ctx.currentTime - startedAt) * rate + offset : offset;
+      return buf ? Math.min(raw, buf.duration) : raw;
+    };
+
+    const stopTick = () => {
+      if (!tick) return;
+      clearInterval(tick);
+      tick = null;
+    };
+
+    const stopNode = () => {
+      const n = node;
+      node = null;
+      if (!n) return;
+      n.onended = null;
+      try { n.stop(); } catch (e) {  }
+      try { n.disconnect(); } catch (e) {  }
+    };
+
+    const startNode = () => {
+      const ctx = audCtx();
+      if (!ctx || !buf) throw new Error("net");
+      const n = ctx.createBufferSource();
+      n.buffer = buf;
+      n.playbackRate.value = rate;
+      n.connect(ctx.destination);
+      n.onended = () => {
+        if (node !== n) return;
+        node = null;
+        playing = false;
+        ended = true;
+        offset = buf ? buf.duration : 0;
+        stopTick();
+        emit("ended");
+      };
+      startedAt = ctx.currentTime;
+      n.start(0, Math.min(offset, Math.max(0, buf.duration - 0.01)));
+      node = n;
+    };
+
+    const decode = (url) => {
+      const ctx = audCtx();
+      if (!ctx) return Promise.reject(new Error("net"));
+      const bytes = bytesByUrl.get(url);
+      if (!bytes) return Promise.reject(new Error("net"));
+      return new Promise((resolve, reject) => {
+        // decodeAudioData 会 detach 掉传进去的 ArrayBuffer，拷贝一份，缓存还要复用
+        const ab = bytes.slice(0);
+        try {
+          const ret = ctx.decodeAudioData(ab, resolve, reject);
+          if (ret && ret.then) ret.catch(reject);
+        } catch (e) { reject(e); }
+      }).then((b) => {
+        buf = b;
+        bufUrl = url;
+        emit("loadedmetadata");
+        emit("durationchange");
+        return b;
+      });
+    };
+
+    const p = {
+      ltWa: true,
+      preload: "auto",
+      addEventListener(type, fn, opts) {
+        if (!type || typeof fn !== "function") return;
+        (listeners[type] || (listeners[type] = [])).push({ fn, once: !!(opts && opts.once) });
+      },
+      removeEventListener(type, fn) {
+        const list = listeners[type];
+        if (!list) return;
+        const i = list.findIndex((it) => it.fn === fn);
+        if (i >= 0) list.splice(i, 1);
+      },
+      removeAttribute(name) {
+        if (String(name).toLowerCase() === "src") p.src = "";
+      },
+      load() {  },
+      play() {
+        if (playing && node) return Promise.resolve();
+        const want = src;
+        return (async () => {
+          if (want && (!buf || bufUrl !== want)) await decode(want);
+          if (src !== want) {
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            throw err;
+          }
+          if (!buf) throw new Error("net");
+          // 上下文可能还挂起（悬停自动发音这类没有手势的场景），先尝试恢复
+          const ctx = audCtx();
+          if (ctx && ctx.state === "suspended") { try { await ctx.resume(); } catch (e) {  } }
+          if (ended || offset >= buf.duration) offset = 0;
+          ended = false;
+          startNode();
+          playing = true;
+          stopTick();
+          tick = setInterval(() => { if (node) emit("timeupdate"); }, 250);
+          emit("play");
+          emit("playing");
+        })();
+      },
+      pause() {
+        if (!playing) {
+          if (node) { offset = position(); stopNode(); stopTick(); }
+          return;
+        }
+        offset = position();
+        stopNode();
+        stopTick();
+        playing = false;
+        emit("pause");
+      }
+    };
+
+    Object.defineProperties(p, {
+      src: {
+        get() { return src; },
+        set(v) {
+          const url = String(v || "");
+          if (url === src) return;
+          playing = false;
+          ended = false;
+          offset = 0;
+          stopNode();
+          stopTick();
+          src = url;
+          buf = null;
+          bufUrl = "";
+        }
+      },
+      duration: { get() { return buf ? buf.duration : 0; } },
+      currentTime: {
+        get() { return position(); },
+        set(v) {
+          const sec = Math.max(0, Number(v) || 0);
+          const at = buf ? Math.min(sec, buf.duration) : sec;
+          if (playing && node) {
+            stopNode();
+            offset = at;
+            ended = false;
+            startNode();
+          } else {
+            offset = at;
+          }
+          emit("seeked");
+        }
+      },
+      paused: { get() { return !playing; } },
+      ended: { get() { return ended; } },
+      playbackRate: {
+        get() { return rate; },
+        set(v) {
+          const r = Number(v) > 0 ? Number(v) : 1;
+          if (r === rate) return;
+          if (playing && node) {
+            offset = position();
+            stopNode();
+            rate = r;
+            startNode();
+            return;
+          }
+          rate = r;
+        }
+      }
+    });
+    return p;
+  }
+
+  function clipFromB64(b64, type) {
     const bin = atob(b64);
     const bytes = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return URL.createObjectURL(new Blob([bytes], { type: type || "audio/mpeg" }));
+    const url = URL.createObjectURL(new Blob([bytes], { type: type || "audio/mpeg" }));
+    return { url, bytes: bytes.buffer };
   }
 
-  function rememberAudio(key, objUrl) {
-    ttsCache.set(key, objUrl);
+  function rememberAudio(key, clip) {
+    ttsCache.set(key, clip);
+    if (clip.bytes) bytesByUrl.set(clip.url, clip.bytes);
     if (ttsCache.size > TTS_CACHE_MAX) {
       const oldest = ttsCache.keys().next().value;
       const dead = ttsCache.get(oldest);
       ttsCache.delete(oldest);
+      const deadUrl = dead && dead.url;
+      const free = () => {
+        bytesByUrl.delete(deadUrl);
+        try { URL.revokeObjectURL(deadUrl); } catch (e) {  }
+      };
       // 正在播放的音频不能立刻释放，否则会中断当前朗读；等它播完再回收
-      const playing = [audioEl, playerAudio, miniAudio].find((a) => a && a.src === dead);
+      const playing = [audioEl, playerAudio, miniAudio].find((a) => a && a.src === deadUrl);
       if (playing) {
-        const free = () => { try { URL.revokeObjectURL(dead); } catch (e) {  } };
         playing.addEventListener("ended", free, { once: true });
         setTimeout(free, 60000);
       } else {
-        setTimeout(() => { try { URL.revokeObjectURL(dead); } catch (e) {  } }, 8000);
+        setTimeout(free, 8000);
       }
     }
   }
@@ -2872,13 +3152,13 @@
       if (!/\bEdg\//i.test(String(navigator.userAgent || ""))) throw e;
       const res = await send({ type: "edgeTts", text, voice, lang });
       if (!res || res.error || !res.b64) throw new Error((res && res.error) || (e && e.message) || "empty");
-      const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
-      rememberAudio(key, objUrl);
-      return objUrl;
+      const clip = clipFromB64(res.b64, res.type || "audio/mpeg");
+      rememberAudio(key, clip);
+      return clip;
     }
-    const objUrl = URL.createObjectURL(blob);
-    rememberAudio(key, objUrl);
-    return objUrl;
+    const clip = { url: URL.createObjectURL(blob), bytes: await blob.arrayBuffer() };
+    rememberAudio(key, clip);
+    return clip;
   }
 
   function apiReady() {
@@ -2931,9 +3211,9 @@
     const task = (async () => {
       const res = await send({ type: "apiTts", text, lang });
       if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
-      const objUrl = blobUrlOf(res.b64, res.type || "audio/mpeg");
-      rememberAudio(key, objUrl);
-      return objUrl;
+      const clip = clipFromB64(res.b64, res.type || "audio/mpeg");
+      rememberAudio(key, clip);
+      return clip;
     })().finally(() => { audioPending.delete(key); });
     audioPending.set(key, task);
     return task;
@@ -3149,7 +3429,7 @@
 
     setPlayerBusy(true);
     try {
-      await speak(sample, (curView && curView.lang) || lastLang, null, a);
+      await speak(sample, (curView && curView.lang) || lastLang, null, "player");
     } catch (e) {  }
     setPlayerBusy(false);
     syncPlayerUI();
@@ -3266,7 +3546,7 @@
   let lastLang = "en-US";
   let speakBusyBtn = null;
 
-  async function speak(text, lang, btn, el) {
+  async function speak(text, lang, btn, slot) {
     const full = String(text || "").trim();
     const t = full.slice(0, SPEAK_MAX);
     if (!t) return;
@@ -3279,7 +3559,11 @@
     if (btn) btn.classList.add("is-busy");
     speakBusyBtn = btn || null;
 
-    if (el && el === playerAudio) {
+    // 音频上下文要在点击的同步阶段解锁：取音频要等网络，回来时手势可能已过期
+    if (blobMediaBlocked) audCtx();
+
+    const isPlayer = slot === "player";
+    if (isPlayer) {
       if (audioEl && !audioEl.paused) { try { audioEl.pause(); } catch (e) {  } }
     } else if (playerAudio && !playerAudio.paused) {
       try { playerAudio.pause(); } catch (e) {  }
@@ -3299,14 +3583,14 @@
           if (seq !== speakSeq) return;
           try {
             if (c.note) fallbackNote = c.note;
-            const url = c.api ? await apiAudioUrl(t, lastLang) : await edgeAudioUrl(t, c.edge, lang);
-            await playUrl(url, withRate, el);
-            if (seq !== speakSeq) { try { (el || audioEl).pause(); } catch (e) {  } return; }
+            const clip = c.api ? await apiAudioUrl(t, lastLang) : await edgeAudioUrl(t, c.edge, lang);
+            await playClip(clip, withRate, slot);
+            if (seq !== speakSeq) { try { speakTarget(slot).pause(); } catch (e) {  } return; }
             return;
           } catch (e) {
             if (e && e.message && e.message !== "blocked") failMsg = String(e.message);
 
-            if (el === playerAudio && e && e.message === "blocked") {
+            if (isPlayer && e && e.message === "blocked") {
               setStatus(ltT("浏览器拦下了自动播放，再点一次 ▶ 就开始"));
               return;
             }
@@ -3441,11 +3725,10 @@
     if (!text) return;
 
     if (curPlayer && !isWordLike(text) && !isLocalVoice()) {
-      const a = ensurePlayerAudio();
       playerText = text;
       setPlayerBusy(true);
 
-      Promise.resolve(speak(text, lang, btn, a)).catch(() => {}).then(() => {
+      Promise.resolve(speak(text, lang, btn, "player")).catch(() => {}).then(() => {
         setPlayerBusy(false);
         syncPlayerUI();
       });
@@ -3946,10 +4229,8 @@
   let miniAudio = null;
 
   function miniAudioEl() {
-    if (!miniAudio) {
-      miniAudio = new Audio();
-      miniAudio.preload = "auto";
-    }
+    if (!miniAudio) miniAudio = blobMediaBlocked ? makeWaPlayer() : new Audio();
+    try { miniAudio.preload = "auto"; } catch (e) {  }
     return miniAudio;
   }
 
@@ -4048,7 +4329,7 @@
         if (audioEl) {
           try { audioEl.pause(); setPlayIcon(false); } catch (err) {  }
         }
-        speak(word, p.tag, b, miniAudioEl());
+        speak(word, p.tag, b, "mini");
       });
       pron.appendChild(b);
     }
@@ -4137,7 +4418,7 @@
 
     // 词卡自动发音：卡片弹出后自动读一遍该词（设置页可关闭）；英语默认美音
     if (cfg.hoverSpeak && choices && choices.length) {
-      try { speak(word, speakLang, null, miniAudioEl()); } catch (e) {  }
+      try { speak(word, speakLang, null, "mini"); } catch (e) {  }
     }
 
     const paintMini = (txt) => {

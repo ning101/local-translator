@@ -1695,3 +1695,61 @@
     scrollbar-color: #3a3a35 transparent;
   }
 }
+
+
+/* 宿主页面样式隔离：只固定布局属性，颜色仍由上面的主题（含暗色）规则决定。
+   有些站点用 div { margin: 0 auto }、align-items: center、ul { list-style: none }
+   之类的全局规则，会命中扩展 UI——flex 纵列里的标题栏 / 提问栏会缩成内容宽并居中，
+   列表项目符号被吞掉。这里用 !important 把横向外边距和对齐钉死。 */
+.lt-explain,
+.lt-chat {
+  position: fixed !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  overflow: hidden !important;
+  z-index: 2147483647 !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+  float: none !important;
+}
+
+.lt-explain > .lt-explain-head,
+.lt-chat > .lt-explain-head,
+.lt-explain > .lt-explain-body,
+.lt-chat > .lt-chat-body,
+.lt-explain > .lt-ask,
+.lt-chat > .lt-chat-input {
+  align-self: stretch !important;
+  flex-shrink: 0 !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  box-sizing: border-box !important;
+  float: none !important;
+}
+
+.lt-explain > .lt-explain-body,
+.lt-chat > .lt-chat-body {
+  flex: 1 1 auto !important;
+}
+
+/* flex 容器里的自动横向外边距会把子项压成内容宽并居中，
+   例如标题栏内的 .lt-head-l、原文卡片的 .lt-src-label。
+   这里统一清掉，只保留几处有意的固定间距（进度点、音标、加载文案等）。 */
+.lt-explain *:not(.lt-pl-dot):not(.lt-ipa):not(.lt-loading-t),
+.lt-chat *:not(.lt-pl-dot):not(.lt-ipa):not(.lt-loading-t),
+.lt-mini *:not(.lt-mini-pos):not(.lt-ipa):not(.lt-loading-t) {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+}
+
+.lt-md .lt-md-ul {
+  list-style: disc outside !important;
+}
+
+.lt-md .lt-md-ol {
+  list-style: decimal outside !important;
+}
