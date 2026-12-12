@@ -156,20 +156,11 @@
 
   <section class="card">
     <h2 data-i18n>模型接口</h2>
-    <p class="sub" data-i18n>翻译、解析、追问和翻译助手共用这一组配置。</p>
+    <p class="sub" data-i18n>翻译、解析、追问和翻译助手共用这一组配置；接口发音可单独填地址和 Key，留空就沿用上面的。</p>
 
     <div class="field">
       <label for="endpoint"><span data-i18n>接口地址</span> <span data-i18n>OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions</span></label>
       <input id="endpoint" data-i18n-ph="https://你的接口地址/v1" placeholder="https://你的接口地址/v1" />
-    </div>
-
-    <div class="field">
-      <label for="model"><span data-i18n>模型</span> <span data-i18n>点右侧按钮从接口拉取</span></label>
-      <div class="row">
-        <input id="model" data-i18n-ph="选择或手填模型 ID" placeholder="选择或手填模型 ID" />
-        <button id="fetchModels" class="fit" data-i18n>拉取列表</button>
-      </div>
-      <select id="modelList" style="margin-top:8px; display:none"></select>
     </div>
 
     <div class="field">
@@ -178,6 +169,31 @@
         <input id="apiKey" type="password" data-i18n-ph="填入接口要求的 Key；不校验鉴权可留空" placeholder="填入接口要求的 Key；不校验鉴权可留空" />
         <button id="toggleKey" type="button" class="fit" style="min-width:72px" data-i18n>显示</button>
       </div>
+    </div>
+
+    <div class="grid">
+      <div class="field">
+        <label for="ttsEndpoint"><span data-i18n>发音接口地址</span> <span data-i18n>留空沿用上面的接口地址</span></label>
+        <input id="ttsEndpoint" data-i18n-ph="https://你的接口地址/v1 或完整 /audio/speech" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
+      </div>
+      <div class="field">
+        <label for="ttsApiKey"><span data-i18n>发音 API Key</span> <span data-i18n>留空沿用上面的 Key</span></label>
+        <input id="ttsApiKey" type="password" data-i18n-ph="留空 = 同上" placeholder="留空 = 同上" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="model"><span data-i18n>模型</span> <span data-i18n>点右侧按钮一次拉取对话模型和发音模型</span></label>
+      <div class="row">
+        <select id="model"></select>
+        <button id="fetchModels" class="fit" data-i18n>拉取列表</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label for="ttsModel"><span data-i18n>发音模型</span> <span data-i18n>选项来自服务端，点上面的「拉取列表」刷新</span></label>
+      <select id="ttsModel"></select>
+      <div class="note" data-i18n>发音模型优先从 /v1/audio/models 读取，缺失时回退 /v1/models；音色从 /v1/audio/voices 或 /v1/voices 读取。</div>
     </div>
   </section>
 
@@ -243,6 +259,14 @@
       </div>
     </div>
 
+    <div class="field" id="voiceFetchField">
+      <div class="row" style="align-items:center">
+        <button id="fetchVoices" type="button" class="fit" data-i18n>拉取音色列表</button>
+        <span id="voiceTip" role="status" aria-live="polite" style="flex:1;min-width:0;font-size:12px;color:var(--muted)"></span>
+      </div>
+      <div class="note" data-i18n>接口发音的音色完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。</div>
+    </div>
+
     <div class="field" id="voiceLangField">
       <label for="voiceLang"><span data-i18n>发音语言</span> <span data-i18n>默认跟随源语言；英文分美音 / 英音，其他语言各一个音色</span></label>
       <select id="voiceLang"></select>
@@ -260,7 +284,7 @@
         <input id="voiceUKCustom" data-i18n-ph="输入音色名" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
       </div>
     </div>
-    <div class="note" style="margin:-8px 0 18px" data-i18n>三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里）；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。接口 / Edge 发音也可选「自定义…」手填音色名。</div>
+    <div class="note" style="margin:-8px 0 18px" data-i18n>三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里），只能选「拉取音色列表」拿到的音色；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。Edge 发音也可选「自定义…」手填音色名。</div>
 
     <div class="field">
       <div class="row" style="align-items:center">
@@ -284,38 +308,6 @@
       <div class="note" data-i18n>只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。</div>
     </div>
 
-    <div class="subgroup" id="apiConfig">
-      <h3 data-i18n>接口发音配置</h3>
-      <p class="sub" data-i18n>只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。</p>
-
-      <div class="field">
-        <label for="ttsModel"><span data-i18n>发音模型</span> <span data-i18n>按 /v1/models 分类选择 TTS 模型，如 tts-1、gpt-4o-mini-tts；也可手填</span></label>
-        <div class="row">
-          <input id="ttsModel" data-i18n-ph="选择或手填发音模型 ID" placeholder="选择或手填发音模型 ID" />
-          <button id="fetchTtsModels" type="button" class="fit" data-i18n>拉取列表</button>
-        </div>
-        <select id="ttsModelList" style="margin-top:8px; display:none"></select>
-        <div class="note" data-i18n>列表从 /v1/models 读取，按 OpenAI 模板区分对话与发音模型；发音接口另填地址时从该地址单独拉取。</div>
-      </div>
-
-      <div class="grid">
-        <div class="field">
-          <label for="ttsEndpoint"><span data-i18n>发音接口地址</span> <span data-i18n>留空沿用上面的接口地址</span></label>
-          <input id="ttsEndpoint" data-i18n-ph="https://你的接口地址/v1 或完整 /audio/speech" placeholder="https://你的接口地址/v1 或完整 /audio/speech" />
-        </div>
-        <div class="field">
-          <label for="ttsApiKey"><span data-i18n>发音 API Key</span> <span data-i18n>留空沿用上面的 Key</span></label>
-          <input id="ttsApiKey" type="password" data-i18n-ph="留空 = 同上" placeholder="留空 = 同上" />
-        </div>
-      </div>
-
-      <div class="field">
-        <div class="row" style="align-items:center">
-          <button id="fetchVoices" type="button" class="fit" data-i18n>拉取音色列表</button>
-          <span id="voiceTip" role="status" aria-live="polite" style="flex:1;min-width:0;font-size:12px;color:var(--muted)"></span>
-        </div>
-      </div>
-    </div>
   </section>
 
   <section class="card">

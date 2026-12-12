@@ -674,6 +674,8 @@ function ok(value, msg) {
       eq(t.speechTagFor("こんにちは"), "ja-JP");
       eq(t.speechTagFor("你好", "中文"), "zh-CN");
       eq(t.speechTagFor("hello", "中文"), "en-US");
+      // 默认源语言是「英文」：日文句子夹了 WTO 这类拉丁缩写时不能被带偏成英文发音
+      eq(t.speechTagFor("中国のWTO加盟25周年に関連して記者会見を行った。"), "ja-JP");
       eq(t.speechKeyOf("zh-HK"), "zh-TW");
       eq(t.langDefOf("japanese").key, "ja");
     });
@@ -816,6 +818,18 @@ function ok(value, msg) {
       eq(ja.us[0], "ja-JP-C");
       ok(ja.us.indexOf("alloy") >= 0);
       ok(o.availableLangKeys("api").indexOf("ja") >= 0);
+
+      // uk 是乌克兰语（ISO 639-1），不能当成英音；没有英音时 ukDefault 回退美音
+      o.setApiVoices([
+        { id: "supertonic:us", lang: "us" },
+        { id: "supertonic:uk", lang: "uk" }
+      ]);
+      const enUa = o.apiSplit("en");
+      eq(enUa.uk.length, 0);
+      eq(enUa.usDefault, "supertonic:us");
+      eq(enUa.ukDefault, "supertonic:us");
+      eq(o.voiceLangKey("supertonic:uk", "uk"), "uk");
+      eq(o.voiceAccent("supertonic:uk", "uk"), "other");
     });
   }
 

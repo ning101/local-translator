@@ -345,13 +345,14 @@ var LT_EN = {
   "翻译和解析请求只发往你自己指定的模型接口，不经过任何第三方。接口地址、模型和 API Key 均无内置默认值，填写后点「测试连接」验证。":
     "Translation and explanation requests go only to the model endpoint you configure — never to a third party. Endpoint, model and API key have no built-in defaults; fill them in and press “Test connection” to verify.",
   "模型接口": "Model endpoint",
-  "翻译、解析、追问和翻译助手共用这一组配置。": "Translation, explanation, follow-up questions and the assistant share these settings.",
+  "翻译、解析、追问和翻译助手共用这一组配置；接口发音可单独填地址和 Key，留空就沿用上面的。":
+    "Translation, explanation, follow-up questions and the assistant share these settings. The speech endpoint and key are optional; leave them empty to reuse the ones above.",
   "接口地址": "Endpoint",
   "OpenAI 兼容，支持 /v1、/api/v3、/v1beta/openai 或完整 /chat/completions":
     "OpenAI-compatible; /v1, /api/v3, /v1beta/openai or a full /chat/completions URL",
   "https://你的接口地址/v1": "https://your-endpoint/v1",
   "模型": "Model",
-  "点右侧按钮从接口拉取": "Fetch the list from the endpoint",
+  "点右侧按钮一次拉取对话模型和发音模型": "One click fetches both chat and speech models",
   "选择或手填模型 ID": "Pick or type a model ID",
   "拉取列表": "Fetch list",
   "API Key": "API key",
@@ -407,8 +408,8 @@ var LT_EN = {
   "默认": "default",
   "输入音色名": "Enter a voice name",
   "留空 = 自动选英音音色（接口发音沿用美音音色）": "Empty = auto-pick a UK voice (API voice reuses the US voice)",
-  "三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里）；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。接口 / Edge 发音也可选「自定义…」手填音色名。":
-    "All three sources remember voices per speech language: English keeps separate US/UK voices, other languages one each. API languages and voices come from the server (language-agnostic voices such as alloy or Kore appear under every language); Edge lists its built-in online voices for that language; system speech filters installed voices by language and drops novelty voices (falls back to the first voice, not the system default). API and Edge also accept “Custom…” with a manual voice name.",
+  "三种发音方式都按「发音语言」分别记音色：英文分美音 / 英音，其他语言用单个音色。接口发音的语言与音色来自服务端返回（alloy、Kore 这类不区分语言的音色会出现在每种语言里），只能选「拉取音色列表」拿到的音色；Edge 发音按内置的在线音色表列出该语言可用音色；本机系统发音从系统音色里按语言筛选，并过滤玩具音效（列表为空时按第一个音色用，不用系统默认）。Edge 发音也可选「自定义…」手填音色名。":
+    "All three sources remember voices per speech language: English keeps separate US/UK voices, other languages one each. API languages and voices come from the server (language-agnostic voices such as alloy or Kore appear under every language), and only voices returned by “Fetch voice list” can be selected; Edge lists its built-in online voices for that language; system speech filters installed voices by language and drops novelty voices (falls back to the first voice, not the system default). Edge speech also accepts “Custom…” with a manual voice name.",
   "试听美音": "Preview US",
   "试听英音": "Preview UK",
   "检测两个音": "Check both",
@@ -420,17 +421,17 @@ var LT_EN = {
   "1× 原速": "1× normal",
   "只影响句子的在线发音和本机语音；单词仍按录音原速播，听感更自然。":
     "Affects sentences only; single words keep their recorded speed and sound more natural.",
-  "接口发音配置": "API voice settings",
-  "只有选「接口发音」时使用。音色列表完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。":
-    "Only used with the API voice source. Voices come entirely from the server: after “Fetch voice list” the language dropdown lists every language the API returned, and the voice dropdown only shows voices for that language. English is split into US/UK, other languages use one voice.",
+  "接口发音的音色完全来自服务端：点「拉取音色列表」后，语言下拉会列出接口返回的所有语言，音色下拉只显示对应语言的音色；英文按美音/英音分开，其他语言各用一个音色。":
+    "API voices come entirely from the server: after “Fetch voice list” the language dropdown lists every language the API returned, and the voice dropdown only shows voices for that language. English is split into US/UK, other languages use one voice.",
   "发音模型": "Speech model",
   "OpenAI 兼容 /v1/audio/speech，如 tts-1、gpt-4o-mini-tts": "OpenAI-compatible /v1/audio/speech, e.g. tts-1 or gpt-4o-mini-tts",
-  "按 /v1/models 分类选择 TTS 模型，如 tts-1、gpt-4o-mini-tts；也可手填":
-    "Pick a TTS model from /v1/models, e.g. tts-1 or gpt-4o-mini-tts; you can also type an ID",
+  "选项来自服务端，点上面的「拉取列表」刷新":
+    "Options come from the server; press “Fetch list” above to refresh",
+  "（暂无模型，点拉取列表）": "(No models yet — press Fetch list)",
   "填写语音模型 ID": "Speech model ID",
   "选择或手填发音模型 ID": "Pick or type a speech model ID",
-  "列表从 /v1/models 读取，按 OpenAI 模板区分对话与发音模型；发音接口另填地址时从该地址单独拉取。":
-    "The list comes from /v1/models, split into chat and speech models using the OpenAI model shape. If a separate speech endpoint is set, its own /v1/models is used.",
+  "发音模型优先从 /v1/audio/models 读取，缺失时回退 /v1/models；音色从 /v1/audio/voices 或 /v1/voices 读取。":
+    "Speech models come from /v1/audio/models when available, falling back to /v1/models; voices come from /v1/audio/voices or /v1/voices.",
   "发音接口地址": "Speech endpoint",
   "留空沿用上面的接口地址": "Empty reuses the endpoint above",
   "https://你的接口地址/v1 或完整 /audio/speech": "https://your-endpoint/v1 or a full /audio/speech URL",
@@ -485,7 +486,8 @@ var LT_EN = {
   "接口配置已更改，请重新拉取音色列表":
     "API voice settings changed; fetch the voice list again",
   "正在读取模型列表…": "Loading models…",
-  "读取失败：{err}": "Load failed: {err}",
+  "读取失败：{err}。请检查接口地址和 API Key 后重新拉取":
+    "Load failed: {err}. Check the endpoint and API key, then fetch again",
   "接口通了，但模型列表是空的 —— 请确认模型服务已加载，且 /v1/models 返回模型列表":
     "The endpoint responds but returned no models — make sure a model is loaded and /v1/models returns a list",
   "缓存已清空": "Cache cleared",
@@ -495,7 +497,7 @@ var LT_EN = {
   "检测中…（不会播放）": "Checking… (no playback)",
   "可用": "available",
   "不可用": "unavailable",
-  "接口发音需要先在「接口发音配置」里填写发音模型": "Set a speech model under “API voice settings” first",
+  "接口发音需要先在「模型接口」里选择发音模型": "Select a speech model under “Model endpoint” first",
   "Chrome 里设置页连不上 Edge 发音：微软按 UA 拒绝扩展页发起的连接。请到任意网页里划词或悬停试听（Edge 浏览器可直接在本页试听）。":
     "Edge voices can't be reached from the settings page in Chrome (Microsoft rejects connections from extension pages by UA). Select or hover text on a web page to preview instead (Edge browser can preview here).",
 
@@ -654,7 +656,7 @@ var LT_EN = {
   "（未选）": "(none)",
   "（不存在，换一个）": "(missing, pick another)",
   "还没读到系统音色": "no system voices found yet",
-  "还没填发音模型": "no speech model set yet",
+  "还没选发音模型": "no speech model selected yet",
   "还没选该语言的音色，先拉取音色列表": "no voice for this language yet, fetch the voice list",
   "美音：{voice}": "US: {voice}",
   "英音：{voice}": "UK: {voice}",
@@ -662,13 +664,15 @@ var LT_EN = {
   "可在上方「发音语言」里切换": "you can switch above under “Speech language”",
   "找到 {n} 个对话模型{skipped}，已选中 {name}，记得点保存": "Found {n} chat models{skipped}; selected {name} — remember to save",
   "（已过滤 {m} 个向量/重排模型）": " ({m} embedding/rerank models filtered out)",
-  "找到 {items}{skipped}，记得点保存": "Found {items}{skipped} — remember to save",
-  "{n} 个对话模型（{name}）": "{n} chat models ({name})",
-  "{n} 个发音模型（{name}）": "{n} speech models ({name})",
+  "{items}{skipped}，记得点保存": "{items}{skipped} — remember to save",
+  "找到 {n} 个对话模型（{name}）": "Found {n} chat models ({name})",
+  "对话模型读取失败：{err}，请检查接口地址和 Key": "Chat model fetch failed: {err}. Check the endpoint and key",
+  "找到 {n} 个发音模型（{name}）": "Found {n} speech models ({name})",
   "发音模型拉取失败：{err}": "Speech model fetch failed: {err}",
-  "没找到发音模型，可手填模型 ID": "No speech model found; you can type a model ID",
+  "没找到发音模型；请确认发音接口地址指向提供 /v1/audio/models 的服务":
+    "No speech model found; point the speech endpoint at a service providing /v1/audio/models",
   "（已过滤 {m} 个其他类型模型）": " ({m} other model types filtered out)",
-  "接口发音还没选音色，先在下面点「拉取音色列表」": "No API voice selected yet; press “Fetch voice list” below",
+  "接口发音还没选音色，先点「拉取音色列表」": "No API voice selected yet; press “Fetch voice list”",
   "接口发音还没选「{lang}」音色，先拉取音色列表": "No {lang} voice selected for API speech; fetch the voice list first",
   "接口发音没取到音频：{err}（可换一个音色）": "No audio from the API voice: {err} (try another voice)",
   "空音频": "empty audio",

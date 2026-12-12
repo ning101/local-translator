@@ -157,9 +157,14 @@
       // 源语言是中文但文本里有假名时，按实际文字读日文，不能被中文配置带偏。
       const strongMismatch = s === "han" && countScript(text, "kana") > 0 &&
         countScript(text, "hangul") === 0;
-      if (!strongMismatch && (!s || matchesScript(text, s))) return LANG_TAGS[srcKey] || "en-US";
-      // 源语言是拉丁文字、但这段文字明显是中文/俄文等：按实际文字发音
-      if (s === "latin" && effectiveScript && effectiveScript !== "latin") {
+      // 源语言是拉丁文字、但这段文字的主体不是拉丁文字时按实际文字发音。
+      // matchesScript(text,"latin") 只要出现任意一个拉丁字母就为真，日文句子里的
+      // WTO / CPU 这类缩写会把整句误判成英文（译文由模型识别，不会犯这个错）。
+      const latinMismatch = s === "latin" && !!effectiveScript && effectiveScript !== "latin";
+      if (!strongMismatch && !latinMismatch && (!s || matchesScript(text, s))) {
+        return LANG_TAGS[srcKey] || "en-US";
+      }
+      if (latinMismatch) {
         return LANG_TAGS[KEY_BY_SCRIPT[effectiveScript] || "en"] || "en-US";
       }
     }

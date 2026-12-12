@@ -1458,29 +1458,37 @@ async function speechTTS(text, lang, settings) {
       : ltText(L, "还没有选择接口音色：请先在设置页拉取音色列表，再选美音音色"));
   }
 
-  const body = { model, input: t, voice, response_format: "mp3" };
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30000);
-  let res;
-  try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: authHeader(s.ttsApiKey || s.apiKey)
-      },
-      body: JSON.stringify(body),
-      signal: ctrl.signal
-    });
-  } catch (e) {
-    throw fetchFailure(e, ltText(L, "发音请求超时（30 秒）"),
-      ltText(L, "连不上 {url}。请检查发音接口地址和服务端状态", { url }));
-  } finally {
-    clearTimeout(timer);
+  // 优先请求无损 WAV：sherpa-onnx 这类本地服务直接把 PCM 包成 WAV，省掉一次 mp3 编码。
+  // 个别兼容接口只认 mp3，遇到「格式不支持」的 4xx 再退回一次。
+  const request = async (fmt) => {
+    const body = { model, input: t, voice, response_format: fmt };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 30000);
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: authHeader(s.ttsApiKey || s.apiKey)
+        },
+        body: JSON.stringify(body),
+        signal: ctrl.signal
+      });
+      const buf = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
+      return { res: r, bytes: new Uint8Array(buf) };
+    } catch (e) {
+      throw fetchFailure(e, ltText(L, "发音请求超时（30 秒）"),
+        ltText(L, "连不上 {url}。请检查发音接口地址和服务端状态", { url }));
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  let { res, bytes } = await request("wav");
+  if (!res.ok && (res.status === 400 || res.status === 415 || res.status === 422)) {
+    ({ res, bytes } = await request("mp3"));
   }
 
-  const buf = await res.arrayBuffer().catch(() => new ArrayBuffer(0));
-  const bytes = new Uint8Array(buf);
   if (!res.ok) throw new Error(speechError(res.status, bytes, L));
   const type = audioTypeOf(bytes, res.headers.get("Content-Type"));
   if (!bytes.length) throw new Error(speechError(res.status, bytes, L));
@@ -1689,24 +1697,35 @@ async function listModels(settings, purpose) {
     ? (String(s.ttsApiKey || "").trim() || s.apiKey)
     : s.apiKey;
   ensureConfig({ endpoint, model: "_list_" });
-  const url = apiUrls(endpoint).models;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 15000);
-  let res;
-  try {
-    res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
-  } catch (e) {
-    throw fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
-      ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url }));
-  } finally {
-    clearTimeout(timer);
+  const base = apiUrls(endpoint);
+  // 发音模型优先问 TTS 服务自己的 /v1/audio/models；没有这个端点时回退 /v1/models（OpenAI 官方）。
+  const urls = isSpeech
+    ? [base.speech.replace(/\/audio\/speech$/i, "/audio/models"), base.models]
+    : [base.models];
+  let res = null;
+  let raw = "";
+  let url = urls[0];
+  for (const candidate of urls) {
+    url = candidate;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
+    } catch (e) {
+      throw fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
+        ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url }));
+    } finally {
+      clearTimeout(timer);
+    }
+    raw = await res.text().catch(() => "");
+    if (res.ok) break;
+    if (!isSpeech || (res.status !== 404 && res.status !== 405)) break;
   }
-  const raw = await res.text().catch(() => "");
 
   if (looksLikeHtml(raw)) {
     throw new Error(ltText(L, "接口返回的是网页而不是 JSON，可能被登录页或代理拦截。请检查接口地址、鉴权配置与服务端日志"));
   }
-  if (!res.ok) {
+  if (!res || !res.ok) {
     throw new Error("HTTP " + res.status + " —— " + url + statusHint(res.status, L));
   }
   let data;
