@@ -28,7 +28,9 @@ function section(name) {
 }
 
 function read(file) {
-  return fs.readFileSync(path.join(ROOT, file), "utf8");
+  // 统一换行符为 LF：仓库提交的是 LF，但 Windows 上 core.autocrlf=true
+  // 会把工作区检出成 CRLF，导致下方按 "\n" 拼接的导出锚点匹配失败。
+  return fs.readFileSync(path.join(ROOT, file), "utf8").replace(/\r\n/g, "\n");
 }
 
 function run(code, ctx, file) {
