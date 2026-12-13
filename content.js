@@ -4,6 +4,10 @@
 
   const ATOMIC_TAGS = new Set(["code", "kbd", "samp", "var"]);
   const INLINE_SEL = "a,b,strong,em,i,u,code,sup,sub,mark,kbd,samp,var,abbr,small,s,del,ins,cite,q";
+  // 这些是常见的纯包裹型行内元素（无语义强调，但有 class/style）。serialize 原先
+  // 只 walk 其子节点，文本保留、标签丢弃，导致高亮/配色等样式在译文里丢失。
+  // 单列一个选择器，避免改动 INLINE_SEL 影响 unwrapOuterInline / inlineTextLen 的口径。
+  const INLINE_WRAP_SEL = "span,font,time,data,bdi,bdo,dfn";
   const SKIP_TAGS = ["script", "style", "noscript", "svg", "button", "select", "textarea",
     "input", "img", "video", "audio", "iframe", "canvas"];
   const BLOCK_SEL = "p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,dd,dt,figcaption,summary";
@@ -262,9 +266,11 @@
     return new Promise((resolve) => {
       let port = null;
       let settled = false;
+      let watchdog = null;
       const finish = (v) => {
         if (settled) return;
         settled = true;
+        clearTimeout(watchdog);
         if (hooks.onFinish) hooks.onFinish();
         try { if (port) port.disconnect(); } catch (e) {  }
         resolve(v);
@@ -272,11 +278,25 @@
       const fallback = () => {
         if (settled) return;
         settled = true;
+        clearTimeout(watchdog);
         if (hooks.onFinish) hooks.onFinish();
         try { if (port) port.disconnect(); } catch (e) {  }
         send(fallbackMsg).then((r) => resolve(r));
       };
       if (hooks.onReady) hooks.onReady(finish);
+
+      // 端口保持打开但后台卡住不回消息时，UI 会永久停在 busy 状态。
+      // 30 秒无任何消息就断开走一次性降级，保证界面一定能恢复；
+      // 持续有增量消息（长页面分批翻译）时计时器会重置，不误伤长任务。
+      const armWatchdog = () => {
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => {
+          if (settled) return;
+          try { if (port) port.disconnect(); } catch (e) {  }
+          fallback();
+        }, 30000);
+      };
+      armWatchdog();
 
       try {
         port = chrome.runtime.connect({ name: "lt-stream" });
@@ -286,6 +306,9 @@
       }
 
       port.onMessage.addListener((m) => {
+        // 有消息就说明后台还在推进，重置静默看门狗。
+        clearTimeout(watchdog);
+        armWatchdog();
         if (m) hooks.onMessage(m, finish);
       });
 
@@ -465,7 +488,9 @@
 
   const ATTR_ESC = { "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" };
   const URL_ATTRS = new Set(["href", "src", "xlink:href", "action", "poster"]);
-  const DROP_ATTRS = new Set(["srcdoc", "formaction", "ping", "srcset"]);
+  // id/name 必须丢弃：原文节点被保留，译文副本再带上同一个 id 会产生重复 ID，
+  // 让宿主的 #id 选择器和脚本误命中译文节点。
+  const DROP_ATTRS = new Set(["srcdoc", "formaction", "ping", "srcset", "id", "name"]);
   const SAFE_URL_PROTOCOLS = new Set(["http:", "https:", "mailto:", "tel:"]);
   // 去掉控制字符、空白与零宽字符，避免用不可见字符拆开协议名绕过检查
   const INVISIBLE_RE = /[\u0000-\u0020\u007F\u00A0\u1680\u2000-\u200F\u2028\u2029\u202F\u205F\u3000\uFEFF]+/g;
@@ -573,6 +598,14 @@
               walk(child);
               parts.push("〔/" + n + "〕");
             }
+          } else if (child.matches(INLINE_WRAP_SEL) && child.textContent.trim()) {
+            // span/font 等包裹元素：文本要译，但开闭标签必须保留，
+            // 否则页面的高亮、配色、data-* 语义会随译文一起丢失。
+            n += 1;
+            map[n] = { open: openTagOf(child), close: "</" + tag + ">" };
+            parts.push("〔" + n + "〕");
+            walk(child);
+            parts.push("〔/" + n + "〕");
           } else {
             walk(child);
           }
@@ -587,16 +620,33 @@
   function restore(it, translated) {
     const safe = escapeHtml(translated || "");
     const map = it.map || {};
+    const stack = [];
     const body = safe.replace(/〔\s*(\/?)\s*(\d+)\s*〕|〘\s*(\d+)\s*〙/g, (m, slash, pairId, atomId) => {
       if (atomId) {
         const a = map[atomId];
         return (a && a.atom) || "";
       }
       const item = map[pairId];
-      if (!item) return "";
-      return slash ? item.close : item.open;
+      // 未知编号：保留字面量（已转义），不再吞掉内容。
+      if (!item) return m;
+      if (!slash) {
+        // 重复开标签：忽略，避免嵌套错乱。
+        if (stack.indexOf(pairId) >= 0) return "";
+        stack.push(pairId);
+        return item.open;
+      }
+      // 闭合标签必须匹配栈顶，否则忽略。
+      if (stack[stack.length - 1] !== pairId) return "";
+      stack.pop();
+      return item.close;
     });
-    return (it.wrapOpen || "") + body + (it.wrapClose || "");
+    // 模型漏写的闭合标签在末尾补齐，避免未闭合标签吞掉后续页面内容。
+    let tail = "";
+    while (stack.length) {
+      const item = map[stack.pop()];
+      if (item && item.close) tail += item.close;
+    }
+    return (it.wrapOpen || "") + body + tail + (it.wrapClose || "");
   }
 
   function visibleRect(el) {
@@ -674,7 +724,9 @@
 
     for (const el of all) {
       if (entries.length >= SCAN_CAP) break;
-      if (el.dataset.ltDone === "1") continue;
+      // 不只跳过已标记元素本身，还要跳过其后代：原文节点仍在 DOM 里
+      // （only 模式只是用 CSS 隐藏），二次翻译时嵌套块会被重复选中并再注入一次。
+      if (el.closest("[data-lt-done]")) continue;
       if (el.closest(OWN_UI_SEL)) continue;
 
       const t = el.textContent;
@@ -713,7 +765,7 @@
     const vh = window.innerHeight || 800;
     for (const el of document.querySelectorAll(sel)) {
       if (entries.length >= SCAN_CAP) break;
-      if (el.dataset.ltDone === "1") continue;
+      if (el.closest("[data-lt-done]")) continue;
       if (ownTextLen(el) < minLen) continue;
 
       let anc = el.parentElement;
@@ -793,6 +845,8 @@
     const inner = canInjectInside(el);
     const holder = document.createElement(inner ? "span" : "div");
     holder.className = "lt-tr" + (inner ? " lt-tr-inner" : " lt-tr-sibling") + (m === "only" ? " lt-tr-only" : "");
+    // 阿拉伯语/希伯来语等 RTL 目标：译文容器必须显式设 dir，否则会按宿主页面方向左对齐。
+    holder.setAttribute("dir", ltLangDir(cfg.targetLang));
     holder.innerHTML = html;
 
     holder.ltOrig = el;
@@ -1349,6 +1403,8 @@
     explaining = false;
     if (panel) { panel.remove(); panel = null; }
     stopAudio();
+    // 面板关掉后状态条进度归零；翻译还在跑时不能抹掉它的实时进度
+    if (!running && pill) pill.style.setProperty("--lt-pct", "0%");
     closeVoiceMenu();
     hideSelBtn();
     hideMini();
@@ -1506,7 +1562,16 @@
       }
     }
 
-    if (selBtn) selBtn.title = ltT("用本地模型解析（点击）");
+    if (selBtn) {
+      selBtn.title = ltT("用本地模型解析（点击）");
+      selBtn.textContent = selBtnLabel();
+    }
+  }
+
+  // 划词「解析」按钮的短标签：中文界面用「析」，英文界面用短拉丁字母，
+  // 按钮只有 34px，放不下完整单词。
+  function selBtnLabel() {
+    return ltLang() === "en" ? "Ex" : "析";
   }
 
   function goBack() {
@@ -2908,17 +2973,23 @@
       const dead = ttsCache.get(oldest);
       ttsCache.delete(oldest);
       const deadUrl = dead && dead.url;
+      let freed = false;
+      let timer = null;
       const free = () => {
+        if (freed) return;
+        freed = true;
+        if (timer) clearTimeout(timer);
         bytesByUrl.delete(deadUrl);
         try { URL.revokeObjectURL(deadUrl); } catch (e) {  }
       };
-      // 正在播放的音频不能立刻释放，否则会中断当前朗读；等它播完再回收
+      // 正在播放的音频不能立刻释放，否则会中断当前朗读；等它播完再回收。
+      // ended 与兜底定时器都可能触发，用 freed 保证只释放一次并清掉悬挂定时器。
       const playing = [audioEl, playerAudio, miniAudio].find((a) => a && a.src === deadUrl);
       if (playing) {
         playing.addEventListener("ended", free, { once: true });
-        setTimeout(free, 60000);
+        timer = setTimeout(free, 60000);
       } else {
-        setTimeout(free, 8000);
+        timer = setTimeout(free, 8000);
       }
     }
   }
@@ -3228,7 +3299,23 @@
     if (a.src && playerText === sample) {
       if (a.paused || a.ended) {
         if (a.ended) { try { a.currentTime = 0; } catch (e) {  } }
-        try { await a.play(); } catch (e) { setStatus(ltT("播放被浏览器拦下了，再点一次试试")); }
+        try {
+          await a.play();
+        } catch (e) {
+          // 可能是元素创建后 CSP 才判定 blob 不可用（原生 <audio> 缓存了 src）。
+          // 清掉旧源重新走 speak()，让 playClip 切到 Web Audio 后端再播一次。
+          if (blobMediaBlocked && !a.ltWa) {
+            try { a.removeAttribute("src"); a.load(); } catch (e2) {  }
+            playerText = "";
+            dropMediaEls();
+            setPlayerBusy(true);
+            try { await speak(sample, (curView && curView.lang) || lastLang, null, "player"); } catch (e2) {  }
+            setPlayerBusy(false);
+            syncPlayerUI();
+            return;
+          }
+          setStatus(ltT("播放被浏览器拦下了，再点一次试试"));
+        }
       } else {
         a.pause();
       }
@@ -3285,6 +3372,12 @@
   function stopAudio() {
     speakSeq++;
     if (speakBusyBtn) { try { speakBusyBtn.classList.remove("is-busy"); } catch (e) {  } speakBusyBtn = null; }
+    // 进度条归零，并清掉共享 audio 的位置：Web Audio 适配器的 pause() 会保留 offset，
+    // 不清的话下次打开面板时 syncPlayerUI() 又把旧进度画回进度条
+    if (curPlayer) {
+      paintRatio(0);
+      curPlayer.time.textContent = "0:00 / 0:00";
+    }
     curPlayer = null;
     playerText = "";
     pendingSeek = null;
@@ -3298,7 +3391,7 @@
     // 含悬停词卡的播放器：否则关掉词卡后之前点过的发音还在响
     for (const a of [audioEl, playerAudio, miniAudio]) {
       if (!a) continue;
-      try { a.pause(); if (!a.ltWa) a.removeAttribute("src"); } catch (e) {  }
+      try { a.pause(); a.removeAttribute("src"); a.load(); } catch (e) {  }
     }
   }
 
@@ -3794,7 +3887,7 @@
     hideSelBtn();
     selBtn = document.createElement("div");
     selBtn.className = "lt-selbtn";
-    selBtn.textContent = "析";
+    selBtn.textContent = selBtnLabel();
     selBtn.title = ltT("用本地模型解析（点击）");
 
     const SIZE = 34;
@@ -4033,6 +4126,8 @@
     hoverTimer = null;
     rearmTimer = null;
     hoverWord = "";
+    // 允许移开后再次悬停同一词时重新预取（首次预取失败也能重试）。
+    prefetchedWord = "";
     hideDot();
   }
 
@@ -4055,6 +4150,9 @@
 
   function hideMini() {
     miniSeq++;
+    // 词卡关闭时作废在途发音：speak() 取回音频后靠 speakSeq 拦截过期请求，
+    // 不递增的话关闭后再打开新卡，旧卡的异步发音会突然响起并抢占 miniAudio。
+    speakSeq++;
     miniScope.abort();
     clearTimeout(miniHideTimer);
     clearTimeout(miniCloseTimer);
@@ -4456,11 +4554,9 @@
     }
   });
 
-  let lastToggleAt = 0;
+  let lastStartAt = 0;
   function toggleTranslate(mode) {
     const now = Date.now();
-    if (now - lastToggleAt < 400) return;
-    lastToggleAt = now;
 
     if (mode) cfg.mode = normalizeMode(mode);
 
@@ -4473,7 +4569,10 @@
     } else if (running) {
       setAborted(true);
     } else {
-
+      // 只防抖「发起新一轮」；停止/恢复必须立即响应，否则连按两次快捷键
+      // 想停止时会把第二次吞掉，用户只能等翻译跑完。
+      if (now - lastStartAt < 400) return;
+      lastStartAt = now;
       runTranslate(cfg.mode);
     }
   }

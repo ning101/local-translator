@@ -83,6 +83,14 @@ function authHeader(apiKey) {
   return "Bearer " + (k || "local");
 }
 
+// 用户可能把 token 放在接口 URL 的查询串里（?api_key=...&token=...）。
+// 错误文案会把 URL / 服务端回显带进设置页，先把这些敏感参数抹掉再展示。
+function redactSecrets(text) {
+  return String(text == null ? "" : text)
+    .replace(/([?&][^=&]*?(?:api[_-]?key|token|secret|password|auth)[^=&]*?=)[^&#\s]*/gi, "$1***")
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, "$1***");
+}
+
 function statusHint(status, L) {
   const en = ltLang(L) === "en";
   if (status === 401) return en
@@ -125,10 +133,14 @@ function makeThrottledPush(intervalMs, emit) {
 
 let settingsCache = null;
 let settingsAt = 0;
+// storage.onChanged 可能在 await storage.get 期间触发；用代号判断本次读取是否已过期，
+// 过期就不要把旧快照回填进缓存（否则改设置后最多 5 秒仍在读旧值）。
+let settingsGen = 0;
 
 async function getSettings() {
   const now = Date.now();
   if (settingsCache && now - settingsAt < 5000) return settingsCache;
+  const gen = settingsGen;
   const got = await chrome.storage.local.get("settings");
   const stored = got.settings || {};
   const s = Object.assign({}, DEFAULTS, stored);
@@ -159,14 +171,17 @@ async function getSettings() {
   const rawConc = (s.concurrency === "" || s.concurrency == null) ? 0 : Math.round(Number(s.concurrency));
   s.concurrency = (rawConc >= 0 && rawConc <= 6) ? rawConc : 0;
 
-  settingsCache = s;
-  settingsAt = now;
+  if (gen === settingsGen) {
+    settingsCache = s;
+    settingsAt = Date.now();
+  }
   return s;
 }
 
 try {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && changes.settings) {
+      settingsGen++;
       settingsCache = null;
       const next = changes.settings.newValue || {};
       const old = changes.settings.oldValue || {};
@@ -359,9 +374,9 @@ async function cacheClear() {
   await withKv("readwrite", (store) => { store.clear(); store.put(CACHE_VER, "__ver__"); });
 }
 
-// 缓存算法 / 前缀版本：bump 任一缓存前缀（tr6 / exp27 / qk11）时同步修改，
+// 缓存算法 / 前缀版本：bump 任一缓存前缀（tr7 / exp28 / qk12）时同步修改，
 // 下次运行时清掉旧版本残留；存储结构变了也要 bump（v1 的条目在开库时已丢弃）。
-const CACHE_VER = "tr6|exp27|qk11";
+const CACHE_VER = "tr7|exp28|qk12";
 let cacheVerPromise = null;
 function ensureCacheVersion() {
   if (!cacheVerPromise) {
@@ -533,9 +548,14 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
     while ((i = buf.indexOf("\n")) >= 0) {
       handleLine(buf.slice(0, i));
       buf = buf.slice(i + 1);
+      // SSE 规范允许服务端发完 [DONE] 后不立刻关闭连接。继续 read() 会一直
+      // 挂到超时 abort，明明翻译成功却报「请求超时」。收到 [DONE] 立即收敛。
+      if (sawDone) break;
     }
+    if (sawDone) break;
   }
-  if (buf.trim()) handleLine(buf);
+  if (!sawDone && buf.trim()) handleLine(buf);
+  if (sawDone) { try { await reader.cancel(); } catch (e) {  } }
 
   // 流中途报错：即使已产出部分内容也不可信，交给上层重试
   if (streamErr) {
@@ -635,17 +655,23 @@ function compatSet(key, plan) {
 function slimPlan(res, prevPlan) {
   if (!res || !res.res || (res.res.status !== 400 && res.res.status !== 422)) return null;
   const raw = String(res.raw || "");
-  if (!/unsupported|not support|unknown|unrecognized|invalid|not allowed|extra_forbidden|additionalProperties|reasoning_effort|chat_template_kwargs|enable_thinking|max_completion_tokens|max_tokens|temperature|system/i.test(raw)) return null;
+  // 「Invalid model name / Invalid API key」这类配置错误不含参数不兼容含义，
+  // 若被误判为 noReasoning 会徒劳重试并缓存一份错误的兼容方案。
+  if (/(?:invalid|unknown|incorrect|not\s+found)\s+(?:model|api\s*key|token|authorization)|(?:model|api\s*key)[^"]{0,40}?(?:invalid|not\s+found|unknown|does\s+not\s+exist|is\s+not\s+supported)/i.test(raw)) return null;
+  // 只有「参数名 + 不兼容措辞」同时出现才算兼容性问题；单纯出现参数名（如错误回显）不算。
+  const incompat = /unsupported|not\s+support(?:ed)?|unknown|unrecognized|unexpected|invalid|not\s+allowed|extra_forbidden|additionalProperties|only\s+one|at\s+most|multiple/i;
+  const named = /reasoning_effort|chat_template_kwargs|enable_thinking|max_completion_tokens|max_tokens|temperature|system/i;
+  if (!incompat.test(raw) || !named.test(raw)) return null;
   const plan = Object.assign({}, prevPlan || {});
   if (/chat_template_kwargs|enable_thinking/i.test(raw)) {
     plan.noChatTemplate = true;
     plan.chatTemplateNoThink = false;
-  } else {
+  } else if (/reasoning_effort/i.test(raw)) {
     plan.noReasoning = true;
   }
   if (/max_tokens/i.test(raw) && /max_completion_tokens/i.test(raw)) plan.completionTokens = true;
-  if (/temperature/i.test(raw) && /(unsupported|not support|unknown|unrecognized|invalid)/i.test(raw)) plan.noTemperature = true;
-  if (/system/i.test(raw) && /(unsupported|not support|not allowed|invalid)/i.test(raw)) plan.noSystem = true;
+  if (/temperature/i.test(raw) && incompat.test(raw)) plan.noTemperature = true;
+  if (/(?:multiple|more\s+than\s+one|two|only\s+one\s+system|one\s+system\s+message)/i.test(raw) && /system/i.test(raw)) plan.noSystem = true;
   return plan;
 }
 
@@ -753,7 +779,7 @@ async function callOnce(urls, userText, s, opt) {
       const extra = looksLikeHtml(r1.raw)
         ? ltText(L, "（拿到的是 HTML 网页而非 JSON：前面挡着登录/拦截页，Bearer 头过不去）")
         : "";
-      throw new Error("HTTP " + r1.res.status + statusHint(r1.res.status, L) + extra + " " + (r1.raw || "").slice(0, 140));
+      throw new Error("HTTP " + r1.res.status + statusHint(r1.res.status, L) + extra + " " + redactSecrets((r1.raw || "").slice(0, 140)));
     }
 
     const rawOut = pickRaw(r1);
@@ -777,10 +803,10 @@ async function callOnce(urls, userText, s, opt) {
       throw new Error(ltText(L, "请求超时（超过 {secs} 秒）", { secs: Math.round(opt.timeoutMs / 1000) }));
     }
     if (e instanceof TypeError && LOCAL_HOST_RE.test(root)) {
-      throw new Error(ltText(L, "连不上 {root}（本机地址或端口不对，服务没起）", { root }));
+      throw new Error(ltText(L, "连不上 {root}（本机地址或端口不对，服务没起）", { root: redactSecrets(root) }));
     }
     if (e instanceof TypeError) {
-      throw new Error(ltText(L, "连不上 {root}（检查接口地址是否正确、服务端是否可访问）", { root }));
+      throw new Error(ltText(L, "连不上 {root}（检查接口地址是否正确、服务端是否可访问）", { root: redactSecrets(root) }));
     }
     throw e;
   } finally {
@@ -837,7 +863,8 @@ function fetchFailure(e, timeoutMsg, connectMsg) {
 }
 
 function cacheKey(prefix, parts) {
-  // 转义分隔符，避免原文里出现 "|" 时不同输入拼出同一个缓存键（不改前缀，旧缓存仍可命中）
+  // 转义分隔符：所有参与拼键的字段（含 endpoint、模型名、规则）都从 parts 传入，
+  // 任一带 "|" 都不会让不同输入拼出同一个键。prefix 仅作版本/命名空间常量。
   const enc = parts.map((p) => String(p).replace(/\\/g, "\\\\").replace(/\|/g, "\\|"));
   return sha(prefix + enc.join("|"));
 }
@@ -960,7 +987,9 @@ const LINE_MARKER_RE = /^\s*(?:[-*•]\s*)?(?:\*\*\s*)?(?:@@?(\d+)(?:[.、:：)\
 
 function parseMarked(reply, count) {
   const out = new Array(count).fill("");
-  const text = stripFences(stripThink(reply));
+  // stripThinkLive 会把未闭合的 <think>/<reasoning> 连同其后全部内容截断，
+  // 避免流式或截断响应把模型推理当成译文（同语言翻译时尤其明显）。
+  const text = stripFences(stripThinkLive(reply));
   if (!text) return out;
 
   const lines = text.split(/\r?\n/);
@@ -1120,12 +1149,29 @@ function usable(src, got, target, srcLang) {
   const s = String(src || "").trim();
   const tScript = scriptOf(target);
   const sScript = detectScript(stripPh(s));
+  // 用规范 key 判断「是否同语言」，不能用本地化显示名（别名/自动检测会让比较失真）。
+  const tKey = (langDefOf(target) || {}).key || "";
+  const sKey = (langDefOf(srcLang) || {}).key || "";
+  const sameLang = !!(tKey && sKey && tKey === sKey);
   // 长句译文与原文一模一样，通常说明模型没翻；同语言（如英译英）时允许原样输出
-  if (s.length >= 40 && /\s/.test(s) && cleanG === s &&
-      targetName(target) !== sourceName(srcLang)) return false;
+  if (s.length >= 40 && /\s/.test(s) && cleanG === s && !sameLang) return false;
   if (!tScript) return true;
   // 源语言与目标语言文字系统不同时，译文里必须出现目标语言的文字
   if (sScript && !hasScript(cleanG, tScript)) return false;
+  // 同文字系统的语言对（zh↔ja、ko↔zh）光看上面的脚本检查无法区分。
+  // 用假名/谚文补一层语言识别，重点挡住「模型没翻、原样返回」和翻错语言。
+  // sameLang 时完全跳过（英译英、日译日允许原样输出）。
+  if (tKey && !sameLang) {
+    const kana = ltCountScript(cleanG, "kana");
+    const hangul = ltCountScript(cleanG, "hangul");
+    const han = ltCountScript(cleanG, "han");
+    // 中→日：原文是纯汉字且译文一字未动（仍无假名），判定为没翻。
+    if (tKey === "ja" && sScript === "han" && han && !kana && cleanG === s) return false;
+    // 中→韩：源是汉字、译文仍全汉字而无谚文，视为没翻。
+    if (tKey === "ko" && sScript === "han" && !hangul && cleanG === s) return false;
+    // 任意源→中：混入假名说明翻成了日文。
+    if ((tKey === "zh" || tKey === "zh-TW") && kana && !hangul) return false;
+  }
   return true;
 }
 
@@ -1135,9 +1181,10 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
   const srcName = sourceName(sourceLang || s.sourceLang, L);
   const langName = targetName(lang || s.targetLang, L);
   const rule = extraRule || s.extraRule || "";
-  const prefix = "tr6|" + s.model + "|" + srcName + "|" + langName + "|" + rule + "|";
-
-  const cacheKeys = await Promise.all(texts.map((t) => cacheKey(prefix, [t])));
+  // endpoint 与 pageTitle 都要进键：换服务商但复用同名模型、或同词出现在不同页面，
+  // 旧缓存都会给出错误结果。所有字段交给 cacheKey 统一转义。
+  const cacheKeys = await Promise.all(texts.map((t) =>
+    cacheKey("tr7|", [s.endpoint, s.model, srcName, langName, rule, String(pageTitle || ""), t])));
   const hits = await cacheGetMany(cacheKeys);
 
   const results = new Array(texts.length).fill(null);
@@ -1176,6 +1223,10 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
     return boost ? Math.min(8192, Math.max(cap + 800, Math.round(cap * 1.5))) : cap;
   };
   const isAborted = () => !!(signal && signal.aborted);
+  // 总请求预算：接口系统性失败（返回空/格式不对）时，二分重试会指数放大，
+  // 一次点击可能打出上千个请求把限流和后端打崩。用预算封顶，剩余项保持未译并上报。
+  let reqBudget = Math.max(12, todo.length * 3);
+  const spendReq = () => (reqBudget-- > 0);
 
   const request = (idxs, mode, boost, onDelta) => {
     const list = idxs.map((i) => texts[i]);
@@ -1190,7 +1241,7 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
   };
 
   const single = async (idx) => {
-    if (isAborted()) return;
+    if (isAborted() || !spendReq()) return;
     const src = texts[idx];
     try {
       const r = await request([idx], "retry", true);
@@ -1210,7 +1261,7 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
     } catch (e) {
       if (isAborted()) return;
     }
-    if (isAborted()) return;
+    if (isAborted() || !spendReq()) return;
     try {
       const plainSrc = stripPh(src).replace(/\s+/g, " ").trim();
       if (!plainSrc) return;
@@ -1231,7 +1282,7 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
   };
 
   const group = async (idxs, attempt) => {
-    if (!idxs.length || isAborted()) return;
+    if (!idxs.length || isAborted() || !spendReq()) return;
     const emitted = new Set();
     let lastScan = 0;
     const onDelta = (onItem && idxs.length > 1 && !attempt) ? (acc) => {
@@ -1264,16 +1315,19 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
       if (!attempt && idxs.length === todo.length && !results.some(Boolean)) throw e;
       if (idxs.length === 1) { await single(idxs[0]); return; }
       const mid = Math.ceil(idxs.length / 2);
-      await group(idxs.slice(0, mid), attempt);
-      await group(idxs.slice(mid), attempt);
+      await group(idxs.slice(0, mid), true);
+      await group(idxs.slice(mid), true);
       return;
     }
 
     if (isAborted()) return;
     const parsed = parseMarked(r.text, idxs.length);
     if (r.truncated) {
-      for (let k = parsed.length - 1; k >= 0; k--) {
-        if (parsed[k] && !emitted.has(k)) { parsed[k] = ""; break; }
+      // 截断响应里除最后一条外，前面未 emit 的条目也可能只是半句。
+      // usable() 只判断「是否含目标文字」，半句同样会通过并被长期缓存，
+      // 因此这里必须把所有未 emit 的条目全部作废，交给后续重试。
+      for (let k = 0; k < parsed.length; k++) {
+        if (!emitted.has(k)) parsed[k] = "";
       }
     }
     const failed = [];
@@ -1300,8 +1354,8 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
       return;
     }
     const mid = Math.ceil(idxs.length / 2);
-    await group(idxs.slice(0, mid), attempt);
-    await group(idxs.slice(mid), attempt);
+    await group(idxs.slice(0, mid), true);
+    await group(idxs.slice(mid), true);
   };
 
   if (todo.length) {
@@ -1346,7 +1400,9 @@ async function installEdgeUaRule() {
         requestHeaders: [{ header: "User-Agent", operation: "set", value: EDGE_UA }]
       },
       condition: {
-        urlFilter: "||speech.platform.bing.com",
+        // 限定到实际合成接口路径：普通网页到 speech.platform.bing.com 的其他
+        // WebSocket 不会被改写 UA（发起方是网页域名，无法按扩展 ID 限定，只能收窄路径）。
+        urlFilter: "||speech.platform.bing.com/consumer/speech/synthesize/readaloud/",
         resourceTypes: ["websocket"]
       }
     }]
@@ -1452,7 +1508,8 @@ async function speechTTS(text, lang, settings) {
   // 非英文语言绝不能回退到默认英文音色，否则自动检测成日文后仍会用英文音色朗读。
   const voice = /^en-GB$/i.test(langTag) && uk ? uk : (langVoice || (base && base !== "en" ? "" : def));
   if (!voice) {
-    const langName = defLang ? ltText(L, defLang.name) : base;
+    const langDef = base ? langDefOf(base) : null;
+    const langName = langDef ? ltText(L, langDef.name) : base;
     throw new Error(base && base !== "en"
       ? ltText(L, "还没有选择「{lang}」的接口音色：请在设置页拉取音色列表后保存，或改用 Edge / 本机发音", { lang: langName })
       : ltText(L, "还没有选择接口音色：请先在设置页拉取音色列表，再选美音音色"));
@@ -1478,7 +1535,7 @@ async function speechTTS(text, lang, settings) {
       return { res: r, bytes: new Uint8Array(buf) };
     } catch (e) {
       throw fetchFailure(e, ltText(L, "发音请求超时（30 秒）"),
-        ltText(L, "连不上 {url}。请检查发音接口地址和服务端状态", { url }));
+        ltText(L, "连不上 {url}。请检查发音接口地址和服务端状态", { url: redactSecrets(url) }));
     } finally {
       clearTimeout(timer);
     }
@@ -1713,7 +1770,7 @@ async function listModels(settings, purpose) {
       res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
     } catch (e) {
       throw fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
-        ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url }));
+        ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url: redactSecrets(url) }));
     } finally {
       clearTimeout(timer);
     }
@@ -1726,7 +1783,7 @@ async function listModels(settings, purpose) {
     throw new Error(ltText(L, "接口返回的是网页而不是 JSON，可能被登录页或代理拦截。请检查接口地址、鉴权配置与服务端日志"));
   }
   if (!res || !res.ok) {
-    throw new Error("HTTP " + res.status + " —— " + url + statusHint(res.status, L));
+    throw new Error("HTTP " + res.status + " —— " + redactSecrets(url) + statusHint(res.status, L));
   }
   let data;
   try { data = JSON.parse(raw); } catch (e) {
@@ -1815,13 +1872,27 @@ function streamLooping(text) {
 
 // 用于最终校验与缓存：扫描整段，短词重复也算退化输出
 function replyLooping(text) {
-  const s = String(text || "");
+  // 该正则含 lazy + 反向引用重复组，长文本上有二次回溯风险；
+  // 循环检测只需看开头一段即可判定，先截断再匹配。
+  const s = String(text || "").slice(0, 4000);
   return repeatedTail(s, 60, 3) || /(?:^|\n)(.{8,80}?)(\1\s*){5,}/u.test(s);
 }
 
 function stripThinkLive(text) {
-  const s = stripThink(text);
-  return s.replace(/<(?:think|thought|reasoning)[\s\S]*$/i, "").trim();
+  const raw = String(text || "");
+  // 流式增量里推理标签可能只有开标签、闭合标签还没到。必须在 stripThink 把标签
+  // 全部删掉之前，从「未闭合的开标签」处截断，否则推理正文会被当成译文输出/缓存。
+  let cutAt = raw.length;
+  const openRe = /<(think|thought|reasoning)\b[^>]*>/gi;
+  let m;
+  while ((m = openRe.exec(raw)) !== null) {
+    const closeRe = new RegExp("</" + m[1] + "\\s*>", "i");
+    if (!closeRe.test(raw.slice(m.index + m[0].length))) {
+      cutAt = m.index;
+      break;
+    }
+  }
+  return stripThink(raw.slice(0, cutAt));
 }
 
 function explainSystem(L) {
@@ -2277,7 +2348,7 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   if (!t) return { text: "" };
   const word = isSingleWord(t);
   // 键里必须包含会改变 system 提示词的设置，否则改了规则仍命中旧缓存
-  const ck = await cacheKey("exp27|", [L, s.model, src, target,
+  const ck = await cacheKey("exp28|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), t]);
   const hit = await cacheGet(ck);
   if (hit && String(hit).trim()) {
@@ -2438,7 +2509,7 @@ async function quickAnswer(text, lang, settings, onDelta, sourceLang) {
   const w = String(text || "").trim().slice(0, 40);
   if (!w) return { text: "" };
 
-  const ck = await cacheKey("qk11|", [L, s.model, src, target,
+  const ck = await cacheKey("qk12|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), w]);
   const hit = await cacheGet(ck);
   if (hit && String(hit).trim()) return { text: sanitizeQuick(hit, target), cached: true };

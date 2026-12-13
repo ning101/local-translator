@@ -45,6 +45,9 @@
   button.toggle .dot { width: 8px; height: 8px; border-radius: 50%; background: #ccc; flex: 0 0 auto; }
   button.toggle.on { border-color: var(--on-border); color: var(--on-text); background: var(--on-bg); }
   button.toggle.on .dot { background: var(--on-border); }
+  .lang-row { gap: 6px; }
+  .lang-row select { min-width: 0; padding: 6px 4px; }
+  .lang-row .swap { flex: 0 0 34px; padding: 6px 0; font-size: 15px; }
   label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
   select, input { width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; color: var(--text); background: var(--bg); box-sizing: border-box; }
   .meta { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); word-break: break-all; }
@@ -65,6 +68,12 @@
 <body>
   <h1 data-i18n>本地模型翻译</h1>
 
+  <label for="sourceLang" data-i18n>翻译语言</label>
+  <div class="row lang-row">
+    <select id="sourceLang" data-i18n-aria="源语言" aria-label="源语言"></select>
+    <button id="swapLang" type="button" class="swap" data-i18n-title="互换源语言和目标语言" title="互换源语言和目标语言">⇄</button>
+    <select id="targetLang" data-i18n-aria="目标语言" aria-label="目标语言"></select>
+  </div>
 
   <div class="row">
     <button id="translate" class="primary" data-i18n-title="整页一次性译完，进度条点一下可中途停止" title="整页一次性译完，进度条点一下可中途停止"><span data-i18n>翻译本页</span></button>
@@ -96,7 +105,6 @@
   </select>
 
   <div class="meta">
-    <span data-i18n>语言：</span><b id="langPair">英文 → 中文</b><br />
     <span data-i18n>模型：</span><b id="model">未设置</b><br />
     <span data-i18n>接口：</span><span id="endpoint">-</span><br />
     <a href="#" id="openOptions" data-i18n>打开设置</a>

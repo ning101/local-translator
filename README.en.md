@@ -31,7 +31,7 @@ Plain HTML/CSS/JS, no build step.
 
 | Entry point | What it does |
 |---|---|
-| Extension popup | Translate this page / restore original, open the assistant, switch bilingual vs. translation-only, pick a voice, toggle hover cards |
+| Extension popup | Translate this page / restore original, open the assistant, switch source language (with auto-detect) and target language, switch bilingual vs. translation-only, pick a voice, toggle hover cards; language changes stay in sync with the options page |
 | `Alt+T` | Translate the current page / restore the original |
 | Right-click menu | Translate this page, translate the selection, explain the selection with the local model |
 | Explanation panel | Play the source text (British/American for English, the source language otherwise), ask follow-ups at the bottom, "Back" in the top-left to return to the previous view, `Esc` to close |

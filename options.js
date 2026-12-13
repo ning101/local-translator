@@ -6,7 +6,6 @@ const FIELDS = ["endpoint", "model", "apiKey", "sourceLang", "targetLang", "chun
 const DEFAULTS = Object.assign({}, LT_DEFAULTS);
 
 const SOURCES = ["api", "edge", "local"];
-const SOURCE_NAMES = { api: "接口发音", edge: "Edge 发音", local: "本机系统发音" };
 
 // 语言目录（key / 名称 / 发音标签 / 文字系统 / 别名）统一来自 i18n.js 的 LT_LANGS，
 // 设置页只额外补一份 Edge 在线音色表，避免与 background / content 各存一份后字段漂移。
@@ -454,6 +453,8 @@ function clampNum(v, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+let lastClampedFields = [];
+
 function collect() {
   const out = {};
   for (const k of FIELDS) {
@@ -466,7 +467,9 @@ function collect() {
     }
     out[k] = v;
   }
-  // 表单的 min/max 只在 submit 时生效，而「保存」是普通按钮，这里显式 clamp
+  // 表单的 min/max 只在 submit 时生效，而「保存」是普通按钮，这里显式 clamp。
+  // 记录被纠正过的字段，保存时提示用户，避免「明明填了 99999 却说已保存」的困惑。
+  const beforeClone = Object.assign({}, out);
   out.chunkChars = clampNum(out.chunkChars, 120, 8000, DEFAULTS.chunkChars);
   out.maxTokens = clampNum(out.maxTokens, 200, 8000, DEFAULTS.maxTokens);
   out.temperature = clampNum(out.temperature, 0, 2, DEFAULTS.temperature);
@@ -474,6 +477,10 @@ function collect() {
   out.ttsRate = clampNum(out.ttsRate, 0.5, 1.5, DEFAULTS.ttsRate);
   const rawConc = Math.round(Number(out.concurrency));
   out.concurrency = (rawConc >= 0 && rawConc <= 6) ? rawConc : 0;
+  const clamped = Object.keys(out).filter((k) =>
+    k in beforeClone && Number.isFinite(Number(beforeClone[k])) &&
+    Number(beforeClone[k]) !== out[k]);
+  lastClampedFields = clamped;
 
   out.voiceId = currentSource();
   out.speechSource = out.voiceId === "local" ? "local" : "online";
@@ -552,7 +559,13 @@ async function save() {
   const picked = collect();
   const merged = Object.assign({}, DEFAULTS, cur.settings || {}, picked);
   await chrome.storage.local.set({ settings: merged });
-  status(ltT("已保存"));
+  if (lastClampedFields.length) {
+    status(ltT("已保存（{fields} 超出范围，已自动调整为允许值）", {
+      fields: lastClampedFields.join("、")
+    }), true);
+  } else {
+    status(ltT("已保存"));
+  }
   return merged;
 }
 
@@ -1218,7 +1231,9 @@ async function fetchModels() {
 }
 
 async function test() {
-  const s = await save();
+  // 测试连接只带上当前表单值发一次请求，不应把未点的草稿悄悄写进存储。
+  const cur = await chrome.storage.local.get("settings");
+  const s = Object.assign({}, DEFAULTS, cur.settings || {}, collect());
   if (!s.endpoint) { status(ltT("先填写接口地址"), true); return; }
   if (!s.model) { status(ltT("先选一个模型"), true); return; }
   status(ltT("请求中…"));
@@ -1497,16 +1512,34 @@ function autoPreview(opts) {
   previewTimer = setTimeout(() => preview(opts), 220);
 }
 
-$("save").addEventListener("click", save);
-$("test").addEventListener("click", test);
-$("fetchModels").addEventListener("click", () => fetchModels());
-$("fetchVoices").addEventListener("click", fetchVoices);
-$("clear").addEventListener("click", () => {
-  chrome.runtime.sendMessage({ type: "clearCache" }, () => {
-    if (chrome.runtime.lastError) status(ltT("失败：{err}", { err: chrome.runtime.lastError.message }), true);
-    else status(ltT("缓存已清空"));
+// 异步操作按钮加锁：请求期间禁用，避免重复点击发起并发请求、状态互相覆盖。
+// 用 WeakSet 记录已包装的函数，防止同一函数绑到多个按钮时重复包装。
+const busyWrapped = new WeakSet();
+function withBusy(btn, fn) {
+  if (typeof fn !== "function") return fn;
+  if (busyWrapped.has(fn)) return fn;
+  busyWrapped.add(fn);
+  return async function (...args) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try { return await fn.apply(this, args); }
+    finally { btn.disabled = false; }
+  };
+}
+
+$("save").addEventListener("click", withBusy($("save"), save));
+$("test").addEventListener("click", withBusy($("test"), test));
+$("fetchModels").addEventListener("click", withBusy($("fetchModels"), () => fetchModels()));
+$("fetchVoices").addEventListener("click", withBusy($("fetchVoices"), fetchVoices));
+$("clear").addEventListener("click", withBusy($("clear"), () => {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: "clearCache" }, () => {
+      if (chrome.runtime.lastError) status(ltT("失败：{err}", { err: chrome.runtime.lastError.message }), true);
+      else status(ltT("缓存已清空"));
+      resolve();
+    });
   });
-});
+}));
 $("ttsModel").addEventListener("change", () => {
   invalidateVoiceCache();
   updateVoiceState();
@@ -1516,6 +1549,7 @@ $("toggleKey").addEventListener("click", () => {
   const show = inp.type === "password";
   inp.type = show ? "text" : "password";
   $("toggleKey").textContent = show ? ltT("隐藏") : ltT("显示");
+  $("toggleKey").setAttribute("aria-pressed", show ? "true" : "false");
 });
 // 切界面语言后，Key 的显示 / 隐藏状态要跟着文案一起刷新
 function syncToggleKeyLabel() {
@@ -1523,6 +1557,7 @@ function syncToggleKeyLabel() {
   const btn = $("toggleKey");
   if (!inp || !btn) return;
   btn.textContent = inp.type === "password" ? ltT("显示") : ltT("隐藏");
+  btn.setAttribute("aria-pressed", inp.type === "password" ? "false" : "true");
 }
 // 界面语言：选完立刻切换本页文案并自动保存，菜单与页内面板同步生效
 $("uiLang").addEventListener("change", (e) => {
@@ -1554,11 +1589,21 @@ document.querySelectorAll('input[name="speechSource"]').forEach((el) => {
   });
 });
 
-// 这些字段决定音色列表：一改就清缓存并提示重新拉取（未真正影响列表的改动会由签名过滤）
+// 这些字段决定音色列表：改了就清缓存并提示重新拉取（未真正影响列表的改动会由签名过滤）。
+// input 每敲一个字符都会触发，若立即清库，哪怕马上撤销也会永久丢掉已拉取的音色目录；
+// 因此 input 走防抖——等输入停下来再按最终签名判断，撤销回原值就不会误清。
+let voiceInvalidateTimer = null;
+function invalidateVoiceSoon() {
+  clearTimeout(voiceInvalidateTimer);
+  voiceInvalidateTimer = setTimeout(() => {
+    voiceInvalidateTimer = null;
+    invalidateVoiceCache();
+  }, 500);
+}
 for (const id of ["endpoint", "apiKey", "ttsEndpoint", "ttsModel", "ttsApiKey"]) {
   const el = $(id);
   if (!el) continue;
-  el.addEventListener("input", invalidateVoiceCache);
+  el.addEventListener("input", invalidateVoiceSoon);
   el.addEventListener("change", invalidateVoiceCache);
 }
 
@@ -1597,9 +1642,9 @@ bindVoice("uk");
 
 $("ttsRate").addEventListener("change", () => autoPreview({ lang: previewLang() }));
 $("ttsModel").addEventListener("input", updateVoiceState);
-$("previewUK").addEventListener("click", () => preview({ lang: "en-GB" }));
-$("previewUS").addEventListener("click", () => preview({ lang: previewLang() }));
-$("checkVoices").addEventListener("click", checkVoices);
+$("previewUK").addEventListener("click", withBusy($("previewUK"), () => preview({ lang: "en-GB" })));
+$("previewUS").addEventListener("click", withBusy($("previewUS"), () => preview({ lang: previewLang() })));
+$("checkVoices").addEventListener("click", withBusy($("checkVoices"), checkVoices));
 
 if (window.speechSynthesis) {
   try { speechSynthesis.getVoices(); } catch (e) { }

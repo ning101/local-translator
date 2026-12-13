@@ -7,23 +7,89 @@ const DEFAULTS = {
   speechSource: LT_DEFAULTS.speechSource, uiLang: LT_DEFAULTS.uiLang
 };
 
-// 弹窗里几处设置开关共用的读改写，字段合并顺序与原来逐处手写时一致
-async function updateSettings(patch) {
-  const got = await chrome.storage.local.get("settings");
-  const s = Object.assign({}, DEFAULTS, got.settings || {}, patch);
-  await chrome.storage.local.set({ settings: s });
+// 弹窗里几处设置开关共用的读改写：串行化，避免快速连续切换时两次 get
+// 拿到同一份旧快照、后写的 set 覆盖先写的字段。字段合并顺序与原来逐处手写一致。
+let popupSettingsChain = Promise.resolve();
+function updateSettings(patch) {
+  popupSettingsChain = popupSettingsChain.then(async () => {
+    const got = await chrome.storage.local.get("settings");
+    const s = Object.assign({}, DEFAULTS, got.settings || {}, patch);
+    await chrome.storage.local.set({ settings: s });
+  });
+  return popupSettingsChain;
+}
+
+// 与设置页共用 i18n.js 的语言目录：值用规范中文名，源语言额外提供「自动检测」
+const LANG_NAME_BY_KEY = {};
+for (const r of LT_LANGS) LANG_NAME_BY_KEY[r[0]] = r[1];
+
+function addOption(sel, value, text) {
+  const opt = document.createElement("option");
+  opt.value = value;
+  opt.textContent = text || value;
+  sel.appendChild(opt);
+}
+
+function populateLangSelects() {
+  const src = document.getElementById("sourceLang");
+  const tgt = document.getElementById("targetLang");
+  if (!src || !tgt) return;
+  src.innerHTML = "";
+  tgt.innerHTML = "";
+  addOption(src, "自动检测", ltT("源语言：{name}", { name: ltT("自动检测") }));
+  for (const r of LT_LANGS) {
+    addOption(src, r[1], ltT("源语言：{name}", { name: ltLangLabel(r[1]) }));
+    addOption(tgt, r[1], ltT("目标：{name}", { name: ltLangLabel(r[1]) }));
+  }
+}
+
+// 旧配置里的别名归一到目录名，口径与设置页一致，避免下拉框显示空值
+function canonicalLang(name, isSource) {
+  const raw = String(name || (isSource ? LT_DEFAULTS.sourceLang : LT_DEFAULTS.targetLang));
+  if (isSource && raw === "自动检测") return raw;
+  const key = ltLangKeyOf(raw);
+  return (key && LANG_NAME_BY_KEY[key]) || raw;
 }
 
 async function load() {
   const res = await new Promise((resolve) => {
-    chrome.runtime.sendMessage({ type: "getSettings" }, (r) => resolve(r || {}));
+    try {
+      chrome.runtime.sendMessage({ type: "getSettings" }, (r) => {
+        if (chrome.runtime.lastError) resolve({ error: true });
+        else resolve(r || {});
+      });
+    } catch (e) {
+      resolve({ error: true });
+    }
   });
+  if (res.error) {
+    // 后台无响应时不要把模型/接口显示成「未设置」，给出可操作的恢复指引。
+    bgFailed = true;
+    setTabAvailable(false, ltT("扩展后台未响应。可到 chrome://extensions 点该扩展的「重新加载」，再刷新本页。"));
+    document.getElementById("model").textContent = "—";
+    document.getElementById("endpoint").textContent = "—";
+    return {};
+  }
+  bgFailed = false;
   const s = Object.assign({}, DEFAULTS, res.settings || {});
   // 界面语言跟随设置；默认跟随浏览器
   ltSetLang(s.uiLang);
   ltApplyI18n(document);
-  document.getElementById("langPair").textContent =
-    ltLangLabel(s.sourceLang || "英文") + " → " + ltLangLabel(s.targetLang || "中文");
+  populateLangSelects();
+  const source = canonicalLang(s.sourceLang, true);
+  const target = canonicalLang(s.targetLang, false);
+  s.sourceLang = source;
+  s.targetLang = target;
+  document.getElementById("sourceLang").value = source || "自动检测";
+  document.getElementById("targetLang").value = target || "中文";
+  // 归一结果写回，设置页与内容脚本读到的都是规范名
+  const stored = res.settings || {};
+  const migrated = {};
+  if (source !== String(stored.sourceLang || "")) migrated.sourceLang = source;
+  if (target !== String(stored.targetLang || "")) migrated.targetLang = target;
+  if (Object.keys(migrated).length) {
+    await chrome.storage.local.set({ settings: Object.assign({}, stored, migrated) });
+  }
   document.getElementById("model").textContent = s.model || ltT("未设置");
   document.getElementById("endpoint").textContent = s.endpoint || ltT("未设置");
   document.getElementById("mode").value = s.mode || "dual";
@@ -126,27 +192,63 @@ document.getElementById("voice").addEventListener("change", async (e) => {
   });
 });
 
+document.getElementById("sourceLang").addEventListener("change", async (e) => {
+  await updateSettings({ sourceLang: e.target.value });
+});
+
+document.getElementById("targetLang").addEventListener("change", async (e) => {
+  await updateSettings({ targetLang: e.target.value });
+});
+
+// 与设置页的「⇄」同口径；自动检测不能换成目标语言，只能展开成具体语言
+document.getElementById("swapLang").addEventListener("click", async () => {
+  const src = document.getElementById("sourceLang");
+  const tgt = document.getElementById("targetLang");
+  const curSrc = src.value;
+  const curTgt = tgt.value;
+  if (curSrc === "自动检测") {
+    src.value = curTgt === "繁体中文" ? "中文" : curTgt;
+    tgt.value = curTgt === "中文" || curTgt === "繁体中文" ? "英文" : "中文";
+  } else if (Array.from(tgt.options).some((o) => o.value === curSrc) &&
+             Array.from(src.options).some((o) => o.value === curTgt)) {
+    src.value = curTgt;
+    tgt.value = curSrc;
+  } else {
+    return;
+  }
+  await updateSettings({ sourceLang: src.value, targetLang: tgt.value });
+});
+
 document.getElementById("hover").addEventListener("click", async () => {
-  const got = await chrome.storage.local.get("settings");
-  const on = !(got.settings && got.settings.hoverExplain);
-  await updateSettings({ hoverExplain: on });
+  // 在同一个串行任务里读当前值再翻转，避免连点时两次都读到 old=false。
+  let on = false;
+  popupSettingsChain = popupSettingsChain.then(async () => {
+    const got = await chrome.storage.local.get("settings");
+    on = !(got.settings && got.settings.hoverExplain);
+    const s = Object.assign({}, DEFAULTS, got.settings || {}, { hoverExplain: on });
+    await chrome.storage.local.set({ settings: s });
+  });
+  await popupSettingsChain;
   paintHover(on);
 });
+
+let bgFailed = false;
 
 document.getElementById("openOptions").addEventListener("click", (e) => {
   e.preventDefault();
   chrome.runtime.openOptionsPage();
 });
 
-// 界面语言改了就把弹窗重画一次，不用关掉重开
+// 设置页改了界面语言或翻译语言就把弹窗重画一次，不用关掉重开，两边始终同步
 try {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local" || !changes.settings) return;
     const next = changes.settings.newValue || {};
     const prev = changes.settings.oldValue || {};
-    if (String(next.uiLang || "") === String(prev.uiLang || "")) return;
-    load().then(() => refreshState());
+    const watched = ["uiLang", "sourceLang", "targetLang"];
+    if (!watched.some((k) => String(next[k] || "") !== String(prev[k] || ""))) return;
+    load().then(() => { if (!bgFailed) refreshState(); });
   });
 } catch (e) { }
 
-load().then(() => refreshState());
+load().then(() => { if (!bgFailed) refreshState(); });

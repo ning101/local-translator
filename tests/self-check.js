@@ -511,6 +511,25 @@ function ok(value, msg) {
       eq(ctx.parseMarked("only one line", 1), ["only one line"]);
     });
 
+    await test("stripThinkLive 截断未闭合推理，不泄漏到译文", () => {
+      eq(ctx.stripThink("<think>reason</think>\n@1 Hi"), "@1 Hi"); // 闭合块整体移除
+      eq(ctx.stripThinkLive("<think>reasoning not finished\n@1 你好"), "", "未闭合推理应整段截断");
+      eq(ctx.stripThinkLive("<think>思考</think>\n@1 你好"), "@1 你好");
+      // parseMarked 走 stripThinkLive，流式推理不应被当成译文行
+      eq(ctx.parseMarked("<think>正在思考\n@1 不该出现", 1), [""]);
+    });
+
+    await test("usable 同文字语言识别（zh/ja/ko）", () => {
+      // 中译日：原文纯汉字、译文一字未动（仍无假名），视为没翻
+      ok(!ctx.usable("你好世界", "你好世界", "日文", "中文"));
+      // 日译中：译文里带假名且源不是同语言，视为翻错语言
+      ok(!ctx.usable("こんにちは世界", "こんにちは世界", "中文", "日文"));
+      // 正常跨文字翻译仍放行
+      ok(ctx.usable("Hello world", "你好世界", "中文", "英文"));
+      // 同语言原样输出允许
+      ok(ctx.usable("こんにちは", "こんにちは", "日文", "日文"));
+    });
+
     await test("占位符修复与校验", () => {
       const src = "a〔1〕b〘2〙c〔/1〕";
       eq(ctx.pairIdsOf(src), new Set(["1"]));
@@ -530,6 +549,30 @@ function ok(value, msg) {
       ok(ctx.usable("Hello", "你好", "中文", "英文"));
       ok(ctx.usable("こんにちは", "こんにちは", "日文", "日文"));
       ok(!ctx.usable("こんにちは", "hello", "日文", "日文"));
+    });
+
+    await test("slimPlan 不把配置错误误判为参数不兼容", () => {
+      const err = (raw) => ({ res: { status: 400 }, raw });
+      eq(ctx.slimPlan(err('{"error":{"message":"Invalid API key provided"}}'), null), null);
+      eq(ctx.slimPlan(err('{"error":{"message":"The model `x` does not exist"}}'), null), null);
+      const plan = ctx.slimPlan(err('{"error":{"message":"Unsupported parameter: reasoning_effort"}}'), null);
+      ok(plan && plan.noReasoning === true);
+      const sys = ctx.slimPlan(err('only one system message is allowed'), null);
+      ok(sys && sys.noSystem === true);
+    });
+
+    await test("redactSecrets 抹掉 URL 查询串里的密钥", () => {
+      eq(ctx.redactSecrets("https://x.test/v1?api_key=secret123&a=1"),
+         "https://x.test/v1?api_key=***&a=1");
+      eq(ctx.redactSecrets("Bearer abcdefghijkl"), "Bearer ***");
+    });
+
+    await test("ltLangDir 判定 RTL 语言", () => {
+      eq(ctx.ltLangDir("阿拉伯语"), "rtl");
+      eq(ctx.ltLangDir("he"), "rtl");
+      eq(ctx.ltLangDir("fa-IR"), "rtl");
+      eq(ctx.ltLangDir("英文"), "ltr");
+      eq(ctx.ltLangDir("ur"), "rtl");
     });
 
     await test("buildPrompt / buildPlainPrompt", () => {

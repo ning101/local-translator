@@ -469,6 +469,7 @@ var LT_EN = {
   "测试连接": "Test connection",
   "清空缓存（翻译 + 解析）": "Clear cache (translation + explanation)",
   "已保存": "Saved",
+  "已保存（{fields} 超出范围，已自动调整为允许值）": "Saved ({fields} were out of range and adjusted to allowed values)",
   "先填写接口地址": "Enter the endpoint first",
   "先选一个模型": "Pick a model first",
   "请求中…": "Requesting…",
@@ -814,6 +815,19 @@ function ltLangShort(name) {
   return raw.replace(/[语文]$/, "") || raw;
 }
 
+// 语言的书写方向：阿拉伯语 / 希伯来语 / 波斯语 / 乌尔都语为 RTL。
+// 既接受规范中文名，也接受 key 与语言标签，供译文注入时设置 dir 属性。
+var LT_RTL_KEYS = { ar: true, he: true, fa: true, ur: true };
+function ltLangDir(lang) {
+  var def = ltLangDefOf(lang);
+  var key = def ? def.key : "";
+  if (!key) {
+    var raw = String(lang || "").trim().toLowerCase().split("-")[0];
+    key = raw;
+  }
+  return LT_RTL_KEYS[key] ? "rtl" : "ltr";
+}
+
 // 给静态页面用：data-i18n / data-i18n-ph / data-i18n-title / data-i18n-aria
 function ltApplyI18n(root) {
   var doc = root || (typeof document !== "undefined" ? document : null);
@@ -856,5 +870,6 @@ if (typeof window !== "undefined") {
   window.ltLangLabel = ltLangLabel;
   window.ltLangLabelFor = ltLangLabelFor;
   window.ltLangShort = ltLangShort;
+  window.ltLangDir = ltLangDir;
   window.ltApplyI18n = ltApplyI18n;
 }
