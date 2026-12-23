@@ -1,11 +1,12 @@
-# CODEBUDDY.md
+# CLAUDE.md
 
-This file provides guidance to CodeBuddy Code when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
 本文件描述**当前仓库的真实架构**（版本 1.17.1）。修改代码后请同步更新本文档，使它继续与实现一致。
 
 ## 项目概览
 
-零依赖的 Chrome / Edge Manifest V3 翻译扩展：原生 HTML/CSS/JS，无构建步骤。请求直连用户在选项页配置的 OpenAI 兼容模型接口，不经第三方中转。请求体与译文只发往用户自己配置的接口；发音可选择 Edge 在线音色、接口 TTS 或本机 `speechSynthesis`。
+零依赖的 Chrome / Edge Manifest V3 翻译扩展：原生 HTML/CSS/JS，无构建步骤、无 `package.json`。请求直连用户在选项页配置的 OpenAI 兼容模型接口，不经第三方中转。请求体与译文只发往用户自己配置的接口；发音可选择 Edge 在线音色、接口 TTS 或本机 `speechSynthesis`。
 
 | 文件 | 职责 |
 |---|---|
@@ -33,7 +34,7 @@ for f in i18n.js edge-tts.js background.js content.js options.js popup.js; do no
 node tests/self-check.js
 ```
 
-`tests/self-check.js` 是零依赖自检：在 `vm` 里加载各脚本并断言纯逻辑（i18n 中英对照、apiUrls、缓存 TTL、`parseMarked`/`repairPh`、`usable`/`slimPlan`、`stripThinkLive`、`ltLangDir`、Edge 协议、内容脚本接线）以及一条 mock 模型服务的端到端翻译与兼容重试。新增/修改纯逻辑或协议后必须让它保持全绿。浏览器行为（设置页「测试连接」、面板交互、发音）需手动验证。
+`tests/self-check.js` 是零依赖自检：在 `vm` 里加载各脚本并断言纯逻辑（i18n 中英对照、apiUrls、缓存 TTL、`parseMarked`/`repairPh`、`usable`/`slimPlan`、`stripThinkLive`、`ltLangDir`、Edge 协议、内容脚本接线）以及一条 mock 模型服务的端到端翻译与兼容重试。新增/修改纯逻辑或协议后必须让它保持全绿。**`popup.js` 没有自动化测试**（依赖 DOM 与 chrome API，未纳入自检加载器），改动弹窗逻辑需手动验证；浏览器行为（设置页「测试连接」、面板交互、发音）同样需手动验证。
 
 打包：
 
@@ -42,6 +43,8 @@ bash tools/pack-edge.sh
 ```
 
 需要 `python3`（读取版本号、无 `zip` 时打包与自检）、`du`、`awk`；有 `zip` 就用 `zip`，否则退回 python3 的 `zipfile`（产物一致，Windows Git Bash 通常没有 `zip`）。版本号取自 `manifest.json`，输出到 `dist/local-translator-${VERSION}.zip`，`dist/` 已被 `.gitignore` 忽略。**新增运行时文件必须同时加进脚本的 `FILES` 数组**，否则打出来的包缺文件、装上报错。
+
+CI（`.github/workflows/ci.yml`）在 push/PR 时跑上述语法检查与自检（Node 20）。
 
 ## 架构与消息协议
 

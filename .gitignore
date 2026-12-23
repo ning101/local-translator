@@ -20,3 +20,6 @@ node_modules/
 # 仅本地保留：上架素材、发布手册、打包产物
 .local/
 dist/
+
+# OpenClaude 本地数据
+.openclaude/
