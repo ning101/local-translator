@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+command -v python3 >/dev/null 2>&1 || { echo "✗ 需要 python3（读取版本号与无 zip 时打包）" >&2; exit 1; }
+
 VERSION=$(python3 -c "import json;print(json.load(open('manifest.json'))['version'])")
 OUT="dist/local-translator-${VERSION}.zip"
 
@@ -25,7 +27,7 @@ for f in "${FILES[@]}"; do
 done
 
 mkdir -p dist
-rm -f "$OUT"
+rm -f dist/*.zip
 
 # 优先用 zip；Windows Git Bash 通常没有 zip，退回 python3 的 zipfile（内容一致）。
 if command -v zip >/dev/null 2>&1; then

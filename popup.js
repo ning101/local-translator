@@ -1,3 +1,4 @@
+// 扩展弹窗：翻译/恢复、模式、源/目标语言、音色、悬停开关。
 // 弹窗只用到完整默认值中的一个子集
 const DEFAULTS = {
   endpoint: LT_DEFAULTS.endpoint, model: LT_DEFAULTS.model,
@@ -15,7 +16,7 @@ function updateSettings(patch) {
     const got = await chrome.storage.local.get("settings");
     const s = Object.assign({}, DEFAULTS, got.settings || {}, patch);
     await chrome.storage.local.set({ settings: s });
-  });
+  }).catch((e) => { console.warn("popup settings write failed", e); });
   return popupSettingsChain;
 }
 
@@ -23,23 +24,22 @@ function updateSettings(patch) {
 const LANG_NAME_BY_KEY = {};
 for (const r of LT_LANGS) LANG_NAME_BY_KEY[r[0]] = r[1];
 
-function addOption(sel, value, text) {
-  const opt = document.createElement("option");
-  opt.value = value;
-  opt.textContent = text || value;
-  sel.appendChild(opt);
-}
-
 function populateLangSelects() {
   const src = document.getElementById("sourceLang");
   const tgt = document.getElementById("targetLang");
   if (!src || !tgt) return;
   src.innerHTML = "";
   tgt.innerHTML = "";
-  addOption(src, "自动检测", ltT("源语言：{name}", { name: ltT("自动检测") }));
+  const add = (sel, value, text) => {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = text || value;
+    sel.appendChild(opt);
+  };
+  add(src, "自动检测", ltT("源语言：{name}", { name: ltT("自动检测") }));
   for (const r of LT_LANGS) {
-    addOption(src, r[1], ltT("源语言：{name}", { name: ltLangLabel(r[1]) }));
-    addOption(tgt, r[1], ltT("目标：{name}", { name: ltLangLabel(r[1]) }));
+    add(src, r[1], ltT("源语言：{name}", { name: ltLangLabel(r[1]) }));
+    add(tgt, r[1], ltT("目标：{name}", { name: ltLangLabel(r[1]) }));
   }
 }
 
@@ -80,8 +80,13 @@ async function load() {
   const target = canonicalLang(s.targetLang, false);
   s.sourceLang = source;
   s.targetLang = target;
-  document.getElementById("sourceLang").value = source || "自动检测";
-  document.getElementById("targetLang").value = target || "中文";
+  const srcSel = document.getElementById("sourceLang");
+  const tgtSel = document.getElementById("targetLang");
+  srcSel.value = source || "自动检测";
+  tgtSel.value = target || "中文";
+  // 存储值不在选项内时 select 会变空，回退到默认项
+  if (srcSel.selectedIndex < 0) srcSel.value = "自动检测";
+  if (tgtSel.selectedIndex < 0) tgtSel.value = "中文";
   // 归一结果写回，设置页与内容脚本读到的都是规范名
   const stored = res.settings || {};
   const migrated = {};

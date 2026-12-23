@@ -1758,7 +1758,7 @@
 .lt-explain button:focus-visible,
 .lt-chat button:focus-visible,
 .lt-mini button:focus-visible,
-.lt-sel-btn:focus-visible {
+.lt-selbtn:focus-visible {
   outline: 2px solid color-mix(in srgb, currentColor 45%, transparent);
   outline-offset: 2px;
 }
@@ -1768,15 +1768,12 @@
   .lt-explain,
   .lt-chat,
   .lt-mini,
-  .lt-sel-btn,
-  .lt-loading::after,
-  .lt-pl-dot,
-  .lt-chat-thinking::after {
+  .lt-selbtn,
+  .lt-pl-dot {
     animation: none !important;
     transition: none !important;
   }
-  .lt-explain.is-closing,
-  .lt-chat.is-closing,
+  /* is-closing 目前仅 .lt-mini 会添加（见 content.js hideMini/closeMini） */
   .lt-mini.is-closing {
     opacity: 0;
   }

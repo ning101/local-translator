@@ -1,3 +1,5 @@
+// 内容脚本：页面文本采集与译文注入、解析面板、翻译助手、悬停小卡、播放器。
+// 单个 IIFE，入口 __ltLoaded 防重复注入；与后台经消息/流式端口通信。
 (() => {
   if (window.__ltLoaded) return;
   window.__ltLoaded = true;
@@ -17,10 +19,24 @@
   const BLOCK_CAP = 600;
   const SCAN_CAP = 1500;
   const FIRST_CHUNK_CHARS = 650;
+  // 分块预算：并发探测阶段与单并发阶段的块上限、各阶段单块条目上限、重试块上限
+  const PROBE_CHUNK_CAP = 1400;
+  const SERIAL_CHUNK_CAP = 4200;
+  const SHARE_MIN = 800;
+  const RETRY_ITEM_CAP = 16;
   const LIVE_RENDER_CAP = 6000;
   const DRAW_THROTTLE_MS = 90;   // 解析 / 追问 / 助手的流式预览节流
   const MINI_DRAW_MS = 80;       // 悬停词卡的流式预览节流
   const HOVER_PROBE_MS = 60;     // 悬停位置探测节流
+  const STREAM_WATCHDOG_MS = 30000;   // 流式静默看门狗：超时降级到一次性消息
+  const AUDIO_PLAY_TIMEOUT_MS = 8000; // 音频开始播放的等待上限
+  const AUDIO_FREE_DELAY_MS = 8000;   // 未播放的音频对象 URL 延迟释放
+  const AUDIO_PLAYING_FREE_MS = 60000; // 播放中音频的兜底释放
+
+  // 面板几何等状态写 chrome.storage.local：写入失败不抛，避免拖垮交互
+  function safeStorageSet(obj) {
+    try { chrome.storage.local.set(obj); } catch (e) {  }
+  }
 
   let running = false;
   let aborted = false;
@@ -294,7 +310,7 @@
           if (settled) return;
           try { if (port) port.disconnect(); } catch (e) {  }
           fallback();
-        }, 30000);
+        }, STREAM_WATCHDOG_MS);
       };
       armWatchdog();
 
@@ -1117,20 +1133,20 @@
 
         if (retryCap) {
           cap = retryCap;
-          itemCap = 16;
+          itemCap = RETRY_ITEM_CAP;
         } else if (chunkIdx === 0) {
           cap = Math.min(chunkChars, FIRST_CHUNK_CHARS);
           itemCap = 6;
         } else if (probing) {
-          cap = Math.min(chunkChars, 1400);
+          cap = Math.min(chunkChars, PROBE_CHUNK_CAP);
           itemCap = 12;
           minItems = 2;
         } else if (effectiveConc <= 1) {
-          cap = Math.min(chunkChars, 4200);
+          cap = Math.min(chunkChars, SERIAL_CHUNK_CAP);
           itemCap = 30;
         } else {
           const share = Math.ceil(remainingChars() / effectiveConc);
-          cap = Math.min(chunkChars, 2200, Math.max(800, share));
+          cap = Math.min(chunkChars, 2200, Math.max(SHARE_MIN, share));
           itemCap = 20;
         }
 
@@ -1792,12 +1808,12 @@
       clampMin: 180,
       onMoveEnd: (pos) => {
         panelPos = pos;
-        try { chrome.storage.local.set({ panelPos }); } catch (e) {  }
+        safeStorageSet({ panelPos })
       },
       onReset: () => {
         panelPos = null;
         panelSize = null;
-        try { chrome.storage.local.set({ panelPos: null, panelSize: null }); } catch (err) {  }
+        safeStorageSet({ panelPos: null, panelSize: null })
       }
     });
   }
@@ -1911,7 +1927,7 @@
       onDone: (r) => {
         panelPos = { left: r.left, top: r.top };
         panelSize = { width: r.width, height: r.height };
-        try { chrome.storage.local.set({ panelPos, panelSize }); } catch (e) {  }
+        safeStorageSet({ panelPos, panelSize })
         clampPanelHeight();
       }
     });
@@ -1984,7 +2000,7 @@
       if (!styleSel.value) {
         chatStyle = "natural";
         styleSel.value = chatStyle;
-        try { chrome.storage.local.set({ chatStyle }); } catch (e) {  }
+        safeStorageSet({ chatStyle })
       }
     }
   }
@@ -2014,7 +2030,7 @@
       stopDrag = null;
       if (!input.isConnected) return;
       chatInputHeight = Math.max(CHAT_INPUT_MIN, Math.min(CHAT_INPUT_MAX, Math.round(input.offsetHeight)));
-      try { chrome.storage.local.set({ chatInputHeight }); } catch (e) {  }
+      safeStorageSet({ chatInputHeight })
     };
 
     grip.addEventListener("mousedown", (e) => {
@@ -2063,12 +2079,12 @@
       clampMin: 240,
       onMoveEnd: (pos) => {
         chatPos = pos;
-        try { chrome.storage.local.set({ chatPos }); } catch (e) {  }
+        safeStorageSet({ chatPos })
       },
       onReset: () => {
         chatPos = null;
         chatSize = null;
-        try { chrome.storage.local.set({ chatPos: null, chatSize: null }); } catch (err) {  }
+        safeStorageSet({ chatPos: null, chatSize: null })
       }
     });
   }
@@ -2110,7 +2126,7 @@
     btn.disabled = false;
 
     if (res.error) {
-      bubble.textContent = ltT("出错：{err}", { err: humanize(res.error) });
+      bubble.textContent = ltT("出错：{err}", { err: res.error });
     } else {
       const text = String(res.text || "");
       if (text.trim()) {
@@ -2179,7 +2195,7 @@
     sendBtn.onclick = sendChat;
     styleSel.addEventListener("change", () => {
       chatStyle = styleSel.value || "natural";
-      try { chrome.storage.local.set({ chatStyle }); } catch (e) {  }
+      safeStorageSet({ chatStyle })
     });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -2195,7 +2211,7 @@
       onDone: (r) => {
         chatPos = { left: r.left, top: r.top };
         chatSize = { width: r.width, height: r.height };
-        try { chrome.storage.local.set({ chatPos, chatSize }); } catch (e) {  }
+        safeStorageSet({ chatPos, chatSize })
         clampChatHeight();
       }
     });
@@ -2324,39 +2340,17 @@
         closeAll();
         const lv = h[1].length;
         html.push(`<div class="lt-md-h lv${lv}">${inline(h[2])}</div>`);
-      } else if (ul) {
-        const indent = ul[1].replace(/\t/g, "    ").length;
-        if (!stack.length || stack[stack.length - 1].indent < indent) {
-          html.push('<ul class="lt-md-ul">');
-          stack.push({ tag: "ul", indent });
-        } else if (stack[stack.length - 1].indent > indent) {
-          closeTo(indent);
-          html.push('<ul class="lt-md-ul">');
-          stack.push({ tag: "ul", indent });
-        } else if (stack[stack.length - 1].tag !== "ul") {
-          closeTo(indent);
-          html.push('<ul class="lt-md-ul">');
-          stack.push({ tag: "ul", indent });
+      } else if (ul || ol) {
+        const isOl = !!ol;
+        const indent = (isOl ? ol[1] : ul[1]).replace(/\t/g, "    ").length;
+        const top = stack[stack.length - 1];
+        if (!stack.length || top.indent < indent || top.tag !== (isOl ? "ol" : "ul")) {
+          if (top && top.indent > indent) closeTo(indent);
+          html.push(isOl ? '<ol class="lt-md-ol">' : '<ul class="lt-md-ul">');
+          stack.push({ tag: isOl ? "ol" : "ul", indent });
         }
-        html.push(`<li>${inline(ul[2])}</li>`);
-      } else if (ol) {
-        const indent = ol[1].replace(/\t/g, "    ").length;
-        if (!stack.length || stack[stack.length - 1].indent < indent) {
-          html.push('<ol class="lt-md-ol">');
-          stack.push({ tag: "ol", indent });
-        } else if (stack[stack.length - 1].indent > indent) {
-          closeTo(indent);
-          html.push('<ol class="lt-md-ol">');
-          stack.push({ tag: "ol", indent });
-        } else if (stack[stack.length - 1].tag !== "ol") {
-          closeTo(indent);
-          html.push('<ol class="lt-md-ol">');
-          stack.push({ tag: "ol", indent });
-        }
-        html.push(`<li>${inline(ol[3])}</li>`);
-      } else if (line.trim() === "") {
-
-      } else {
+        html.push(`<li>${inline(isOl ? ol[3] : ul[2])}</li>`);
+      } else if (line.trim() !== "") {
         closeAll();
         const plain = line.replace(/^\s{0,3}&gt;\s?/, "");
         html.push(`<div class="lt-md-p">${inline(plain)}</div>`);
@@ -2551,7 +2545,7 @@
       const onPlay = () => done(null);
       const onErr = () => done(new Error("net"));
 
-      const timer = setTimeout(() => done(new Error("timeout")), 8000);
+      const timer = setTimeout(() => done(new Error("timeout")), AUDIO_PLAY_TIMEOUT_MS);
       a.addEventListener("playing", onPlay);
       a.addEventListener("error", onErr);
       a.src = url;
@@ -2996,9 +2990,9 @@
       const playing = [audioEl, playerAudio, miniAudio].find((a) => a && a.src === deadUrl);
       if (playing) {
         playing.addEventListener("ended", free, { once: true });
-        timer = setTimeout(free, 60000);
+        timer = setTimeout(free, AUDIO_PLAYING_FREE_MS);
       } else {
-        timer = setTimeout(free, 8000);
+        timer = setTimeout(free, AUDIO_FREE_DELAY_MS);
       }
     }
   }
@@ -3279,6 +3273,8 @@
         else { try { ss.pause(); } catch (e) {  } setPlayIcon(false); }
         return;
       }
+      // speakLocal 同步路径失败返回 false；异步路径返回 undefined，
+      // 此时先置图标、由播放回调纠正（现行为契约，勿改）
       if (speakLocal(sample, (curView && curView.lang) || lastLang) !== false) setPlayIcon(true);
       return;
     }
@@ -3820,7 +3816,7 @@
       // 无论成功、失败还是被新解析取代都复位；被取代时由新解析持有该标志
       if (seq === explainSeq) explaining = false;
     });
-    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    const secsTotal = ((Date.now() - t0) / 1000).toFixed(1);
     if (seq !== explainSeq) return;
     if (!panel) return;
 
@@ -3836,14 +3832,14 @@
         ? ltT("模型输出陷入重复，已自动重试仍失败。请重试，或在设置中降低 temperature、更换模型。")
         : ltT("模型没有返回内容。请重试；若频繁出现，可在设置中调大输出长度上限。"),
         () => runExplain(text, fresh, langSrc));
-      sub.textContent = secs + "s";
+      sub.textContent = secsTotal + "s";
       return;
     }
 
     paintExplain(text, curView.reply);
     if (res.inputTruncated) appendNote(body, ltT("原文超过 2000 字，只解析了前 2000 字。"));
     if (res.truncated) appendNote(body, ltT("输出达到长度上限，解析可能不完整；可调大 max_tokens 或缩短选段后重试。"));
-    sub.textContent = (res.cached ? ltT("缓存 · ") : "") + secs + "s";
+    sub.textContent = (res.cached ? ltT("缓存 · ") : "") + secsTotal + "s";
     askInput.disabled = false;
     askBtn.disabled = false;
     rearmHover(150);
@@ -4066,11 +4062,11 @@
 
     const isW = (c) => /[\p{L}\p{M}\p{N}'’-]/u.test(c);
     let s = offset;
-    let e = offset;
+    let end = offset;
     while (s > 0 && isW(text[s - 1])) s--;
-    while (e < text.length && isW(text[e])) e++;
+    while (end < text.length && isW(text[end])) end++;
 
-    let w = text.slice(s, e).replace(/^['’\-\s]+|['’\-\s]+$/g, "").trim();
+    let w = text.slice(s, end).replace(/^['’\-\s]+|['’\-\s]+$/g, "").trim();
     if (w.length > 12) {
       const rel = offset - s;
       w = w.slice(Math.max(0, rel - 3), Math.max(0, rel - 3) + 6);
@@ -4271,27 +4267,25 @@
     body.appendChild(load);
     el.appendChild(body);
 
-    {
-      const foot = document.createElement("div");
-      foot.className = "lt-mini-foot";
-      const openBtn = document.createElement("button");
-      openBtn.type = "button";
-      openBtn.className = "lt-mini-open";
-      openBtn.textContent = ltT("完整解析");
-      openBtn.title = ltT("在解析面板里打开「{word}」的完整解析", { word });
+    const foot = document.createElement("div");
+    foot.className = "lt-mini-foot";
+    const openBtn = document.createElement("button");
+    openBtn.type = "button";
+    openBtn.className = "lt-mini-open";
+    openBtn.textContent = ltT("完整解析");
+    openBtn.title = ltT("在解析面板里打开「{word}」的完整解析", { word });
 
-      openBtn.addEventListener("mousedown", (e) => e.preventDefault());
-      openBtn.addEventListener("click", (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        hideMini();
+    openBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    openBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      hideMini();
 
-        // 从解析面板引用的原文里打开单词完整解析时保留当前视图，「返回」可回到句子解析
-        runExplain(word, !inPanel, langSrc);
-      });
-      foot.appendChild(openBtn);
-      el.appendChild(foot);
-    }
+      // 从解析面板引用的原文里打开单词完整解析时保留当前视图，「返回」可回到句子解析
+      runExplain(word, !inPanel, langSrc);
+    });
+    foot.appendChild(openBtn);
+    el.appendChild(foot);
 
     el.addEventListener("mouseenter", () => {
       miniOver = true;
@@ -4339,6 +4333,18 @@
       return n;
     };
 
+    // 词卡错误节点：原始错误存 dataset，切界面语言时按新语言重新拼提示
+    const renderMiniError = (rawErr) => {
+      body.innerHTML = "";
+      const err = document.createElement("div");
+      err.className = "lt-mini-err";
+      err.dataset.ltErr = rawErr ? String(rawErr).slice(0, 36) : "";
+      err.textContent = err.dataset.ltErr
+        ? ltT("查询失败：{err}", { err: err.dataset.ltErr })
+        : ltT("没查到释义");
+      body.appendChild(err);
+    };
+
     let lastDraw = 0;
     const res = await streamAsk("quickLook", word, (partial) => {
       if (seq !== miniSeq || !miniEl) return;
@@ -4350,23 +4356,10 @@
     if (seq !== miniSeq || !miniEl) return;
 
     if (res.error || !String(res.text || "").trim()) {
-      body.innerHTML = "";
-      const err = document.createElement("div");
-      err.className = "lt-mini-err";
-      // 原始错误单独存一份，切界面语言时按新语言重新拼提示
-      err.dataset.ltErr = res.error ? String(res.error).slice(0, 36) : "";
-      err.textContent = err.dataset.ltErr
-        ? ltT("查询失败：{err}", { err: err.dataset.ltErr })
-        : ltT("没查到释义");
-      body.appendChild(err);
+      renderMiniError(res.error);
       return;
     }
-    if (!paintMini(res.text)) {
-      const err = document.createElement("div");
-      err.className = "lt-mini-err";
-      err.textContent = ltT("没查到释义");
-      body.appendChild(err);
-    }
+    if (!paintMini(res.text)) renderMiniError("");
     placeMini(el, x, y);
   }
 

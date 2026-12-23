@@ -123,6 +123,12 @@ var LT_EDGE = (function () {
     return hexOf(cs64(data, digest)) + "-" + hexOf(digest);
   }
 
+  // 音频头判断：ID3 标签，或 MPEG 帧同步（0xFF + 高位 5 位为 1）
+  function isAudioHeader(bytes) {
+    return (bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) ||
+           (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
+  }
+
   // opts.url   : async () => WebSocket 地址（拼 Sec-MS-GEC / 取票据的差异都在这里）
   // opts.msg   : (中文原文) => 本地化文案
   function createClient(opts) {
@@ -193,7 +199,7 @@ var LT_EDGE = (function () {
           if (entry) entry.chunks.push(buf.subarray(2 + headLen));
         };
         sock.onclose = function () { ws = null; connecting = null; rejectAll(new Error(msg("Edge 连接被断开"))); };
-        sock.onerror = function () {  };
+        sock.onerror = function (e) { console.debug("edge-tts: ws error", e && e.message); };
 
         sock.send('Content-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n' + JSON.stringify({
           context: { synthesis: { audio: {
@@ -217,6 +223,8 @@ var LT_EDGE = (function () {
       var done = new Promise(function (resolve, reject) {
         var timer = setTimeout(function () {
           pending.delete(id);
+          // 超时后连接已不可信，关闭以免半死连接被下次 speak 复用
+          try { sock.close(); } catch (e) {  }
           reject(new Error(msg("Edge 合成超时")));
         }, SPEAK_TIMEOUT);
         pending.set(id, {
@@ -241,10 +249,7 @@ var LT_EDGE = (function () {
       var at = 0;
       for (var j = 0; j < chunks.length; j++) { bytes.set(chunks[j], at); at += chunks[j].length; }
       if (!bytes.length) throw new Error(msg("Edge 返回了空音频"));
-      if (!(bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) &&
-          !(bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)) {
-        throw new Error(msg("Edge 返回的不是音频"));
-      }
+      if (!isAudioHeader(bytes)) throw new Error(msg("Edge 返回的不是音频"));
       return bytes;
     }
 

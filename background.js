@@ -1,3 +1,5 @@
+// Service Worker：模型协议兼容与 SSE 流式请求、批量翻译与二分重试、内存+IndexedDB
+// 缓存、Edge/接口发音的一次性代理、DNR 规则、右键菜单、页面状态同步。
 // 与 content.js / options.js / popup.js 共用的界面语言表
 importScripts("i18n.js");
 importScripts("edge-tts.js");
@@ -16,7 +18,6 @@ const LEGACY_EDGE_PRESETS = {
   "edge-deep": ["en-US-AndrewNeural", "en-GB-ThomasNeural"]
 };
 // 这几个英音音色已从 Edge 免费在线接口下架，继续用会合成不出音频，静默改回现役音色
-const DEAD_EDGE_VOICES = LT_DEAD_EDGE_VOICES;
 
 // 语言目录与文字系统判定统一来自 i18n.js（LT_LANGS 与 lt* 工具函数），
 // 这里只留本地别名，避免 background / content / options 各存一份表后字段漂移。
@@ -26,6 +27,20 @@ const hasScript = ltHasScript;
 const scriptOf = ltScriptOf;
 
 const ORIGIN_RULE_ID = 9101;
+
+// ---- 常量区：数值均为现行为，改动须同步文档 ----
+const SETTINGS_CACHE_TTL_MS = 5000;   // getSettings 结果缓存时长
+const DELTA_THROTTLE_MS = 45;         // 批量翻译流式增量的最小间隔
+const THROTTLE_PUSH_MS = 60;          // 流式预览节流（解析/追问/助手）
+const MAX_OUT_MIN = 512;              // maxTokens 下限
+const MAX_OUT_MAX = 8192;             // maxTokens 上限
+const MAX_OUT_FLOOR = 256;            // 按字符数估算输出预算时的底数
+const MAX_OUT_BOOST = 800;            // 重试加预算时的最小增量
+const HOOK_MAX_LEN = 40;              // 失败钩子文本截断长度
+const SPEECH_TIMEOUT_MIN = 10000;     // 发音超时下限
+const SPEECH_TIMEOUT_MAX = 120000;    // 发音超时上限
+const SPEECH_TIMEOUT_DEF = 30000;     // 发音默认超时
+const B64_CHUNK = 0x8000;             // 二进制转 base64 的分块大小
 
 function endpointDomain(endpoint) {
   try {
@@ -139,7 +154,7 @@ let settingsGen = 0;
 
 async function getSettings() {
   const now = Date.now();
-  if (settingsCache && now - settingsAt < 5000) return settingsCache;
+  if (settingsCache && now - settingsAt < SETTINGS_CACHE_TTL_MS) return settingsCache;
   const gen = settingsGen;
   const got = await chrome.storage.local.get("settings");
   const stored = got.settings || {};
@@ -156,15 +171,15 @@ async function getSettings() {
     s.voiceId = s.speechSource === "local" ? "local" : "edge";
   }
   s.speechSource = s.voiceId === "local" ? "local" : "online";
-  const deadUK = DEAD_EDGE_VOICES[String(s.edgeVoiceUK || "").trim()];
+  const deadUK = LT_DEAD_EDGE_VOICES[String(s.edgeVoiceUK || "").trim()];
   if (deadUK) s.edgeVoiceUK = deadUK;
-  const deadUS = DEAD_EDGE_VOICES[String(s.edgeVoice || "").trim()];
+  const deadUS = LT_DEAD_EDGE_VOICES[String(s.edgeVoice || "").trim()];
   if (deadUS) s.edgeVoice = deadUS;
   if (s.edgeVoiceLangs && typeof s.edgeVoiceLangs === "object") {
     const langs = {};
     for (const k of Object.keys(s.edgeVoiceLangs)) {
       const v = String(s.edgeVoiceLangs[k] || "").trim();
-      if (v) langs[k] = DEAD_EDGE_VOICES[v] || v;
+      if (v) langs[k] = LT_DEAD_EDGE_VOICES[v] || v;
     }
     s.edgeVoiceLangs = langs;
   }
@@ -264,24 +279,21 @@ function cacheUnwrap(raw, now) {
   return raw;
 }
 
+// IndexedDB 事务包装：缓存未命中与事务失败统一 resolve(value)（读=undefined 语义），
+// 不抛错——缓存是加速层，失败时调用方按未命中处理即可。失败路径留 debug 日志。
 async function withKv(mode, useStore, value) {
   let db;
-  try { db = await idb(); } catch (e) { return value; }
+  try { db = await idb(); } catch (e) { console.debug("kv: idb open failed", e); return value; }
   return new Promise((resolve) => {
     let tx;
-    try { tx = db.transaction("kv", mode); } catch (e) { resolve(value); return; }
+    try { tx = db.transaction("kv", mode); } catch (e) { console.debug("kv: transaction failed", e); resolve(value); return; }
     let store;
-    try { store = tx.objectStore("kv"); } catch (e) { resolve(value); return; }
+    try { store = tx.objectStore("kv"); } catch (e) { console.debug("kv: objectStore failed", e); resolve(value); return; }
     tx.oncomplete = () => resolve(value);
-    tx.onerror = () => resolve(value);
-    tx.onabort = () => resolve(value);
-    try { useStore(store); } catch (e) { resolve(value); }
+    tx.onerror = () => { console.debug("kv: tx error", tx.error); resolve(value); };
+    tx.onabort = () => { console.debug("kv: tx abort", tx.error); resolve(value); };
+    try { useStore(store); } catch (e) { console.debug("kv: useStore failed", e); resolve(value); }
   });
-}
-
-async function cacheGet(key) {
-  const [v] = await cacheGetMany([key]);
-  return v;
 }
 
 async function cacheGetMany(keys) {
@@ -374,7 +386,8 @@ async function cacheClear() {
   await withKv("readwrite", (store) => { store.clear(); store.put(CACHE_VER, "__ver__"); });
 }
 
-// 缓存算法 / 前缀版本：bump 任一缓存前缀（tr7 / exp28 / qk12）时同步修改，
+// 缓存算法 / 前缀版本：tr7 / exp28 / qk12 是外部契约（键前缀与缓存版本），改动须
+// 同步递增本值，否则旧缓存残留；bump 任一缓存前缀时同步修改，
 // 下次运行时清掉旧版本残留；存储结构变了也要 bump（v1 的条目在开库时已丢弃）。
 const CACHE_VER = "tr7|exp28|qk12";
 let cacheVerPromise = null;
@@ -540,23 +553,27 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
     else if (typeof d.reasoning_content === "string") reasoning += d.reasoning_content;
   };
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    let i;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      handleLine(buf.slice(0, i));
-      buf = buf.slice(i + 1);
-      // SSE 规范允许服务端发完 [DONE] 后不立刻关闭连接。继续 read() 会一直
-      // 挂到超时 abort，明明翻译成功却报「请求超时」。收到 [DONE] 立即收敛。
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        handleLine(buf.slice(0, i));
+        buf = buf.slice(i + 1);
+        // SSE 规范允许服务端发完 [DONE] 后不立刻关闭连接。继续 read() 会一直
+        // 挂到超时 abort，明明翻译成功却报「请求超时」。收到 [DONE] 立即收敛。
+        if (sawDone) break;
+      }
       if (sawDone) break;
     }
-    if (sawDone) break;
+  } finally {
+    // 无论正常收敛还是异常退出都释放底层连接，避免悬挂
+    try { await reader.cancel(); } catch (e) {  }
   }
   buf += dec.decode();
   if (!sawDone && buf.trim()) handleLine(buf);
-  if (sawDone) { try { await reader.cancel(); } catch (e) {  } }
 
   // 流中途报错：即使已产出部分内容也不可信，交给上层重试
   if (streamErr) {
@@ -851,8 +868,8 @@ async function resolveSettings(override) {
 
 function bytesToBase64(bytes) {
   let bin = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  for (let i = 0; i < bytes.length; i += B64_CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + B64_CHUNK));
   }
   return btoa(bin);
 }
@@ -873,6 +890,11 @@ function promptContext(sourceLang, L) {
   const src = sourceName(sourceLang, L);
   const srcHint = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   return { en, src, srcHint };
+}
+
+// 提示词里大量「英文界面 / 中文界面」双分支，用 pick 收敛成单处书写
+function pick(en, L, zh) {
+  return L === "en" ? en : zh;
 }
 
 function historyTurns(history, retry, maxA, baseLen, budget) {
@@ -1213,13 +1235,13 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
       try { onItem(idx, got, false); } catch (e) {  }
     }
   };
-  const maxOut = () => Math.max(512, Math.min(8192, Number(s.maxTokens) || DEFAULTS.maxTokens));
+  const maxOut = () => Math.max(MAX_OUT_MIN, Math.min(MAX_OUT_MAX, Number(s.maxTokens) || DEFAULTS.maxTokens));
   const maxOutFor = (list, boost) => {
     let chars = 0;
     for (const t of list) chars += t.length;
-    const est = Math.max(512, chars * 3 + 256);
+    const est = Math.max(MAX_OUT_MIN, chars * 3 + MAX_OUT_FLOOR);
     const cap = Math.min(maxOut(), est);
-    return boost ? Math.min(8192, Math.max(cap + 800, Math.round(cap * 1.5))) : cap;
+    return boost ? Math.min(MAX_OUT_MAX, Math.max(cap + MAX_OUT_BOOST, Math.round(cap * 1.5))) : cap;
   };
   const isAborted = () => !!(signal && signal.aborted);
   // 总请求预算：接口系统性失败（返回空/格式不对）时，二分重试会指数放大，
@@ -1287,7 +1309,7 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
     const onDelta = (onItem && idxs.length > 1 && !attempt) ? (acc) => {
       if (isAborted()) return;
       const now = Date.now();
-      if (now - lastScan < 45) return;
+      if (now - lastScan < DELTA_THROTTLE_MS) return;
       lastScan = now;
       const parsedNow = parseMarked(acc, idxs.length);
       let lastStarted = -1;
@@ -1435,8 +1457,9 @@ const edgeClient = LT_EDGE.createClient({
 async function edgeTTS(text, voice, lang, settings) {
   const s = settings || (await getSettings());
   edgeMsgLang = pLang(s);
-  const t = String(text || "").trim().slice(0, 2000);
+  const t = String(text || "").trim();
   if (!t) throw new Error(edgeMsg("没有要朗读的文本"));
+  // 2000 字符上限由 edge-tts.js speak() 统一执行
   const bytes = await edgeClient.speak(t, voice, lang);
   return { b64: bytesToBase64(bytes), type: "audio/mpeg", bytes: bytes.length };
 }
@@ -1498,7 +1521,7 @@ async function speechTTS(text, lang, settings) {
   // 优先请求无损 WAV：sherpa-onnx 这类本地服务直接把 PCM 包成 WAV，省掉一次 mp3 编码。
   // 个别兼容接口只认 mp3，遇到「格式不支持」的 400/406/415/422/501 再退回一次。
   // 发音超时跟随聊天超时设置，限幅 10s–120s，默认 30s。
-  const ttsTimeout = Math.max(10000, Math.min(120000, Number(s.timeoutMs) || 30000));
+  const ttsTimeout = Math.max(SPEECH_TIMEOUT_MIN, Math.min(SPEECH_TIMEOUT_MAX, Number(s.timeoutMs) || SPEECH_TIMEOUT_DEF));
   const request = async (fmt) => {
     const body = { model, input: t, voice, response_format: fmt };
     const ctrl = new AbortController();
@@ -2186,14 +2209,14 @@ function learnSectionsFor(sourceLang, word, target, en) {
 function explainPromptFor(t, target, clipped, sourceLang, L) {
   const { en, src, srcHint } = promptContext(sourceLang, L);
   const note = clipped
-    ? (en ? "(The source was long; only the first 2000 characters are provided, so explain only what is visible.)\n"
-          : "（原文较长，只提供了前 2000 个字符；只解析可见部分。）\n")
+    ? pick("(The source was long; only the first 2000 characters are provided, so explain only what is visible.)\n", L,
+        "（原文较长，只提供了前 2000 个字符；只解析可见部分。）\n")
     : "";
   const cnHdr = isChineseTarget(target);
-  const langConstraint = cnHdr ? "" : (en
-    ? "Every section heading, body text, gloss and example translation must be in " + target +
-      " (the English section names below only indicate the meaning; translate them into " + target + ").\n"
-    : "所有小节标题、正文、释义和例句译文都必须使用" + target +
+  const langConstraint = cnHdr ? "" : pick(
+    "Every section heading, body text, gloss and example translation must be in " + target +
+      " (the English section names below only indicate the meaning; translate them into " + target + ").\n", L,
+    "所有小节标题、正文、释义和例句译文都必须使用" + target +
       "（下面列出的英文小节名只表示含义，请译成" + target + "）。\n");
   const wordLang = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   if (isSingleWord(t)) {
@@ -2216,20 +2239,20 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
       ? "## 释义 / ## 记忆 / ## 近义词 / ## 搭配 / ## 例句"
       : "## Meaning / ## Memory / ## Synonyms / ## Collocations / ## Examples");
     const example = sec ? sec.example : (cnHdr
-      ? (en ? "Format example:\n" : "格式示例：\n") +
+      ? pick("Format example:\n", L, "格式示例：\n") +
         "## 释义\n/ˈeksɑːmpl/ n. 例子，实例。\n\n（2–4 句总述。）\n\n- 场景一：……\n" +
         "## 记忆\n- 词根 ……\n## 近义词\n- xxx — 区别\n## 搭配\n- xxx — 释义\n## 例句\n- xxx — 译文\n\n"
       : "");
     const count = sec ? sec.names.length + 1 : 5;
     const countEn = sec ? String(count) : "five";
     const countZh = sec ? String(count) : "五";
-    return note + (en
-      ? "Explain this " + (wordLang ? wordLang + " " : "") + "word entirely in " + target + ", with no preamble or closing remark.\n" + langConstraint +
+    return note + pick(
+      "Explain this " + (wordLang ? wordLang + " " : "") + "word entirely in " + target + ", with no preamble or closing remark.\n" + langConstraint +
         "Output exactly " + countEn + " sections: " + headers + "\n\n" +
         firstEn + restEn +
         "Keep it compact, under 1200 characters. Never repeat a word, phrase or sentence; if you have nothing new to add, stop the current section and continue with the next.\n\n" +
-        "Word:\n" + t + "\n\n" + example
-      : "讲解这个" + wordLang + "单词，全部用" + target + "，不要开场白和结尾。\n" + langConstraint +
+        "Word:\n" + t + "\n\n" + example, L,
+      "讲解这个" + wordLang + "单词，全部用" + target + "，不要开场白和结尾。\n" + langConstraint +
         "严格按" + countZh + "节输出：" + headers + "\n\n" +
         firstZh + restZh +
         "输出紧凑，控制在 1200 字以内。严禁重复任何单词、短语或句子；没有新内容就立刻结束当前小节，进入下一节。\n\n" +
@@ -2243,7 +2266,7 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
     ? "## 译文 / ## 重要表达 / ## 难点 / ## 结构"
     : "## Translation / ## Key Expressions / ## Nuances / ## Structure");
   const example = sec ? sec.example : (cnHdr
-    ? (en ? "Format example:\n" : "格式示例：\n") +
+    ? pick("Format example:\n", L, "格式示例：\n") +
       "## 译文\n委员会商议了数小时后，推迟了表决。\n\n" +
       "## 重要表达\n- having deliberated for hours — 商议了数小时；deliberate 比 discuss 郑重，用于会议、决议。\n\n" +
       "## 难点\n- having deliberated 是完成分词，易误读为谓语；修饰 the committee。\n\n" +
@@ -2285,14 +2308,13 @@ function explainCompactPrompt(t, target, clipped, sourceLang, L, antiLoop) {
           : "（原文只取前 2000 个字符，只解析可见部分。）\n")
     : "";
   const cnHdr = isChineseTarget(target);
-  const langConstraint = cnHdr ? "" : (en
-    ? " Every section heading and the body must be in " + target + " (the English section names below only indicate the meaning)."
-    : " 所有小节标题与正文都必须使用" + target + "（下面的英文小节名只表示含义）。");
+  const langConstraint = cnHdr ? "" : pick(
+    " Every section heading and the body must be in " + target + " (the English section names below only indicate the meaning).", L,
+    " 所有小节标题与正文都必须使用" + target + "（下面的英文小节名只表示含义）。");
   const wordLang = src === ltText(en ? "en" : "zh", "自动检测") ? "" : src;
   const anti = antiLoop
-    ? (en
-      ? " Never repeat a word, phrase or sentence; if you have nothing new to add, stop the current section and continue with the next. Keep each section to at most two sentences."
-      : " 严禁重复任何单词、短语或句子；没有新内容就立刻结束当前小节，进入下一节。每节最多两句。")
+    ? pick(" Never repeat a word, phrase or sentence; if you have nothing new to add, stop the current section and continue with the next. Keep each section to at most two sentences.", L,
+        " 严禁重复任何单词、短语或句子；没有新内容就立刻结束当前小节，进入下一节。每节最多两句。")
     : "";
   if (isSingleWord(t)) {
     const sec = learnSectionsFor(sourceLang, true, target, en);
@@ -2306,9 +2328,9 @@ function explainCompactPrompt(t, target, clipped, sourceLang, L, antiLoop) {
         : "\n## Memory\n## Synonyms\n## Collocations\n## Examples");
     const countEn = sec ? String(sec.names.length + 1) : "five";
     const countZh = sec ? String(sec.names.length + 1) : "五";
-    return note + (en
-      ? "Explain this " + (wordLang ? wordLang + " " : "") + "word in " + target + ", compactly, in " + countEn + " sections, no preamble:" + langConstraint + anti + "\n" + h + "\n\nWord:\n" + t
-      : "讲解这个" + wordLang + "单词，用" + target + "，紧凑输出" + countZh + "节，不要开场白：" + langConstraint + anti + "\n" + h + "\n\n单词：\n" + t);
+    return note + pick(
+      "Explain this " + (wordLang ? wordLang + " " : "") + "word in " + target + ", compactly, in " + countEn + " sections, no preamble:" + langConstraint + anti + "\n" + h + "\n\nWord:\n" + t, L,
+      "讲解这个" + wordLang + "单词，用" + target + "，紧凑输出" + countZh + "节，不要开场白：" + langConstraint + anti + "\n" + h + "\n\n单词：\n" + t);
   }
   const sec = learnSectionsFor(sourceLang, false, target, en);
   const first = cnHdr
@@ -2320,9 +2342,9 @@ function explainCompactPrompt(t, target, clipped, sourceLang, L, antiLoop) {
       : "\n## Key Expressions\n## Nuances\n## Structure");
   const countEn = sec ? String(sec.names.length + 1) : "four";
   const countZh = sec ? String(sec.names.length + 1) : "四";
-  return note + (en
-    ? "Analyse the following " + (srcHint ? srcHint + " " : "") + "passage in " + target + ", compactly, in " + countEn + " sections, no preamble:" + langConstraint + anti + "\n" + h + "\n\nSource:\n" + t
-    : "解析下面" + srcHint + "内容，用" + target + "，紧凑输出" + countZh + "节，不要开场白：" + langConstraint + anti + "\n" + h + "\n\n原文：\n" + t);
+  return note + pick(
+    "Analyse the following " + (srcHint ? srcHint + " " : "") + "passage in " + target + ", compactly, in " + countEn + " sections, no preamble:" + langConstraint + anti + "\n" + h + "\n\nSource:\n" + t, L,
+    "解析下面" + srcHint + "内容，用" + target + "，紧凑输出" + countZh + "节，不要开场白：" + langConstraint + anti + "\n" + h + "\n\n原文：\n" + t);
 }
 
 async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) {
@@ -2340,13 +2362,13 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   // 键里必须包含会改变 system 提示词的设置，否则改了规则仍命中旧缓存
   const ck = await cacheKey("exp28|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), t]);
-  const hit = await cacheGet(ck);
+  const [hit] = await cacheGetMany([ck]);
   if (hit && String(hit).trim()) {
     if (!replyLooping(hit)) return { text: String(hit), cached: true, inputTruncated: clipped.clipped };
   }
 
   const mt = Math.max(word ? 1600 : 2000, Math.min(6000, Number(s.maxTokens) || 0));
-  const push = makeThrottledPush(60, (acc) => {
+  const push = makeThrottledPush(THROTTLE_PUSH_MS, (acc) => {
     const view = stripThinkLive(acc);
     if (view) onDelta(view);
   });
@@ -2403,7 +2425,7 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
     }
 
     if (truncated && !looping) {
-      const mt2 = Math.min(8192, Math.max(mt + 800, Math.round(mt * 1.25)));
+      const mt2 = Math.min(MAX_OUT_MAX, Math.max(mt + MAX_OUT_BOOST, Math.round(mt * 1.25)));
       signalRetry();
       r = await call(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L, true), mt2, false);
       looping = !!r.loop;
@@ -2444,24 +2466,20 @@ function cardPromptFor(w, target, sourceLang, L) {
   const t = targetName(target, L);
   const cn = isChineseTarget(t);
   const example = cn
-    ? (en ? "Format example:\n" : "格式示例：\n") +
+    ? pick("Format example:\n", L, "格式示例：\n") +
       "音 /nɪˌɡoʊʃiˈeɪʃn/\n义 n. 谈判，磋商\n" +
       "记 词根 neg-（不）+ otium（闲暇）→ 忙于交涉 → 谈判\n\n"
-    : (en ? "Format example (the prefixes are fixed markers; write the meaning and memory in " + t + "):\n"
-          : "格式示例（演示固定前缀，释义与记忆请用" + t + "）：\n") +
+    : pick("Format example (the prefixes are fixed markers; write the meaning and memory in " + t + "):\n", L,
+          "格式示例（演示固定前缀，释义与记忆请用" + t + "）：\n") +
       "音 /nɪˌɡoʊʃiˈeɪʃn/\n义 n. formal discussion to reach an agreement\n" +
       "记 neg- (not) + otium (leisure) → busy with business\n\n";
-  if (en) {
-    return (
-      "Write a hover card for the " + (srcHint ? srcHint + " " : "") + "word “" + w + "”. Keep the line prefixes exactly 音 / 义 / 记 (fixed markers, do not translate them); everything after the prefix must be in " + t + ". Output 2–5 lines only:\n" +
-      "音 /IPA/ (one IPA only; omit the whole line if unsure)\n" +
-      "义 part of speech. short definition (1–3 lines, at most 2 senses per line; for an inflected form, briefly note the lemma" +
-      (cn ? "，如 `run 的过去式`" : ", e.g. run (past tense)") + ")\n" +
-      "记 a memory hook under 40 characters (prefer roots, affixes or etymology; never invent)\n" +
-      "No preamble, examples, code fences, bold or numbering.\n\n" + example
-    );
-  }
-  return (
+  return pick(
+    "Write a hover card for the " + (srcHint ? srcHint + " " : "") + "word “" + w + "”. Keep the line prefixes exactly 音 / 义 / 记 (fixed markers, do not translate them); everything after the prefix must be in " + t + ". Output 2–5 lines only:\n" +
+    "音 /IPA/ (one IPA only; omit the whole line if unsure)\n" +
+    "义 part of speech. short definition (1–3 lines, at most 2 senses per line; for an inflected form, briefly note the lemma" +
+    (cn ? "，如 `run 的过去式`" : ", e.g. run (past tense)") + ")\n" +
+    "记 a memory hook under 40 characters (prefer roots, affixes or etymology; never invent)\n" +
+    "No preamble, examples, code fences, bold or numbering.\n\n" + example, L,
     "给这个" + srcHint + "单词「" + w + "」写悬停词卡。前缀固定照抄「音 / 义 / 记」，其余用" + t + "，只输出 2–5 行：\n" +
     "音 /音标/（只写一个 IPA；拿不准就整行省略）\n" +
     "义 词性. 简短释义（1–3 行，每行最多 2 个义项；若是变形词，简短注明原型" +
@@ -2472,18 +2490,18 @@ function cardPromptFor(w, target, sourceLang, L) {
 }
 
 function cardRetryPrompt(w, target, sourceLang, L) {
-  const { en, srcHint } = promptContext(sourceLang, L);
+  const { srcHint } = promptContext(sourceLang, L);
   const t = targetName(target, L);
-  if (en) {
-    return "Output two lines for the " + (srcHint ? srcHint + " " : "") + "word “" + w + "”, keeping the prefixes exactly:\n" +
-      "义 part of speech. short definition (at most 2 senses, in " + t + ")\n" +
-      "记 one root/etymology or vivid association under 40 characters\n" +
-      "No IPA, examples or preamble.";
-  }
-  return "给这个" + srcHint + "单词「" + w + "」输出两行，前缀固定照抄：\n" +
+  return pick(
+    "Output two lines for the " + (srcHint ? srcHint + " " : "") + "word “" + w + "”, keeping the prefixes exactly:\n" +
+    "义 part of speech. short definition (at most 2 senses, in " + t + ")\n" +
+    "记 one root/etymology or vivid association under 40 characters\n" +
+    "No IPA, examples or preamble.", L,
+    "给这个" + srcHint + "单词「" + w + "」输出两行，前缀固定照抄：\n" +
     "义 词性. 简短释义（最多 2 个义项，用" + t + "）\n" +
     "记 一句不超过 40 字的词根/词源或形象联想\n" +
-    "不要音标、例句、开场白。";
+    "不要音标、例句、开场白。"
+  );
 }
 
 const quickInflight = new Map();
@@ -2496,12 +2514,12 @@ async function quickAnswer(text, lang, settings, onDelta, sourceLang) {
   const pSrc = sourceName(sourceLang || s.sourceLang, L);
   const pTarget = targetName(lang || s.targetLang, L);
   const sys = quickSystem(L) + extraRuleLine(s, L);
-  const w = String(text || "").trim().slice(0, 40);
+  const w = String(text || "").trim().slice(0, HOOK_MAX_LEN);
   if (!w) return { text: "" };
 
   const ck = await cacheKey("qk12|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), w]);
-  const hit = await cacheGet(ck);
+  const [hit] = await cacheGetMany([ck]);
   if (hit && String(hit).trim()) return { text: sanitizeQuick(hit, target), cached: true };
 
   // 合并同一单词的并发请求（如 400ms 预取与 1100ms 展开小卡同时命中）
@@ -2603,17 +2621,17 @@ function sanitizeQuick(reply, target) {
     }
 
     if ((m = /^(?:记忆钩子|记忆法|记忆|联想|巧记|记)\s*[：:]?\s*(.+)$/.exec(line))) {
-      if (okDef(m[1]) && !hook) hook = m[1].replace(/^[「『"']|[」』"']$/g, "").slice(0, 40);
+      if (okDef(m[1]) && !hook) hook = m[1].replace(/^[「『"']|[」』"']$/g, "").slice(0, HOOK_MAX_LEN);
       continue;
     }
 
     if ((m = /^(?:释义|意思|义)\s*[：:]?\s*(.+)$/.exec(line))) {
-      if (okDef(m[1])) defs.push(m[1].slice(0, 40));
+      if (okDef(m[1])) defs.push(m[1].slice(0, HOOK_MAX_LEN));
       continue;
     }
 
     if (!okDef(line)) continue;
-    defs.push(line.slice(0, 40));
+    defs.push(line.slice(0, HOOK_MAX_LEN));
   }
 
   const out = [];
@@ -2722,12 +2740,12 @@ function askRequest(original, lastReply, question, target, history, retry, extra
   const turns = historyTurns(history, retry, retry ? 300 : 500,
     orig.text.length + prev.text.length + q.text.length, retry ? 6000 : 9000);
 
-  const cut = en ? " (truncated)" : "（已截断）";
+  const cut = pick(" (truncated)", L, "（已截断）");
   const messages = [{ role: "system", content: askTargetSystem(target, extraRule, L) }];
   messages.push({
     role: "user",
-    content: (en ? "[Source text" : "【原文") + (orig.clipped ? cut : "") + (en ? "]\n" : "】\n") + orig.text +
-      (en ? "\n\n[Existing explanation" : "\n\n【已有解析") + (prev.clipped ? cut : "") + (en ? "]\n" : "】\n") + prev.text
+    content: pick("[Source text", L, "【原文") + (orig.clipped ? cut : "") + pick("]\n", L, "】\n") + orig.text +
+      pick("\n\n[Existing explanation", L, "\n\n【已有解析") + (prev.clipped ? cut : "") + pick("]\n", L, "】\n") + prev.text
   });
   for (const t of turns) {
     messages.push({ role: "user", content: t.q });
@@ -2736,10 +2754,10 @@ function askRequest(original, lastReply, question, target, history, retry, extra
   messages.push({
     role: "user",
     content: (retry
-      ? (en ? "The previous attempt gave no useful answer. Answer the follow-up below directly, do not restate the explanation.\n\n"
-            : "上一次没有给出有效回答。请直接回答下面的追问，不要复述解析。\n\n")
+      ? pick("The previous attempt gave no useful answer. Answer the follow-up below directly, do not restate the explanation.\n\n", L,
+          "上一次没有给出有效回答。请直接回答下面的追问，不要复述解析。\n\n")
       : "") +
-      (en ? "[Follow-up]\n" : "【追问】\n") + q.text
+      pick("[Follow-up]\n", L, "【追问】\n") + q.text
   });
   const inputTruncated = orig.clipped || prev.clipped || q.clipped;
   return { messages, inputTruncated };
@@ -2750,7 +2768,7 @@ async function askAnswer(original, lastReply, question, lang, settings, history,
   const L = pLang(s);
   const target = targetName(lang || s.targetLang, L);
   const mt = Math.min(4000, Math.max(1200, Number(s.maxTokens) || 2000));
-  const push = makeThrottledPush(60, (acc) => {
+  const push = makeThrottledPush(THROTTLE_PUSH_MS, (acc) => {
     const v = stripThinkLive(acc);
     if (v) onDelta(v);
   });
@@ -2824,7 +2842,7 @@ function chatRequest(question, sourceLang, target, history, page, style, retry, 
   if (ctx.text) {
     messages.push({
       role: "system",
-      content: en ? "[Current page (context only)]\n" + ctx.text : "【当前页面（仅作上下文）】\n" + ctx.text
+      content: pick("[Current page (context only)]\n", L, "【当前页面（仅作上下文）】\n") + ctx.text
     });
   }
   for (const t of turns) {
@@ -2834,8 +2852,7 @@ function chatRequest(question, sourceLang, target, history, page, style, retry, 
   messages.push({
     role: "user",
     content: (retry
-      ? (en ? "Just output the default task result, without showing your reasoning.\n\n"
-            : "请直接按默认任务输出，不要输出思考过程。\n\n")
+      ? pick("Just output the default task result, without showing your reasoning.\n\n", L, "请直接按默认任务输出，不要输出思考过程。\n\n")
       : "") + q.text
   });
   return { messages, inputTruncated: q.clipped || ctx.clipped };
@@ -2848,7 +2865,7 @@ async function chatAnswer(question, lang, settings, history, page, style, onDelt
   const target = targetName(lang || s.targetLang, L);
   if (!String(question || "").trim()) return { text: "" };
   const mt = Math.min(4000, Math.max(1600, Number(s.maxTokens) || 2000));
-  const push = makeThrottledPush(60, (acc) => {
+  const push = makeThrottledPush(THROTTLE_PUSH_MS, (acc) => {
     const v = stripThinkLive(acc);
     if (v) onDelta(v);
   });

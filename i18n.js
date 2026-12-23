@@ -519,6 +519,7 @@ var LT_EN = {
   "缓存已清空": "Cache cleared",
   "试听中…": "Previewing…",
   "播放失败：{err}": "Playback failed: {err}",
+  "试听失败：{err}": "Preview failed: {err}",
   "这个浏览器不支持本机语音": "This browser has no system speech support",
   "检测中…（不会播放）": "Checking… (no playback)",
   "可用": "available",
@@ -774,9 +775,6 @@ var LT_EN = {
   "切换翻译；译文中途点左下角状态条可停止。": "toggles translation; click the status bar at the bottom left to stop midway."
 };
 
-// 初始语言：跟随浏览器，设置页读到的 uiLang 会覆盖它
-var LT_CUR = (typeof navigator !== "undefined" && navigator.language) ? ltDetectLang() : "zh";
-
 function ltDetectLang() {
   var nav = (typeof navigator !== "undefined" && navigator) || {};
   var list = [nav.language].concat(nav.languages || []);
@@ -788,12 +786,15 @@ function ltDetectLang() {
   return "zh";
 }
 
+// 初始语言：跟随浏览器，设置页读到的 uiLang 会覆盖它
+var LT_CUR = (typeof navigator !== "undefined" && navigator.language) ? ltDetectLang() : "zh";
+
 // 把设置里的 uiLang（auto/zh/en，含旧值）归一成实际语言
 function ltLang(raw) {
   var v = String(raw == null ? "" : raw).trim().toLowerCase();
   if (v === "zh" || v === "zh-cn" || v === "zh-tw" || v === "zh-hk" || v === "cn") return "zh";
   if (v === "en" || v === "en-us" || v === "en-gb") return "en";
-  if (v === "auto" || v === "browser" || v === "") return ltDetectLang();
+  // auto/browser/空/未知语言一律跟随浏览器
   return ltDetectLang();
 }
 
@@ -869,21 +870,16 @@ function ltApplyI18n(root) {
     }
     el.textContent = ltT(key);
   }
-  var phs = doc.querySelectorAll("[data-i18n-ph]");
-  for (var j = 0; j < phs.length; j++) {
-    var p = phs[j];
-    p.setAttribute("placeholder", ltT(p.getAttribute("data-i18n-ph") || p.getAttribute("placeholder") || ""));
-  }
-  var tts = doc.querySelectorAll("[data-i18n-title]");
-  for (var k = 0; k < tts.length; k++) {
-    var tt = tts[k];
-    tt.setAttribute("title", ltT(tt.getAttribute("data-i18n-title") || tt.getAttribute("title") || ""));
-  }
-  var arias = doc.querySelectorAll("[data-i18n-aria]");
-  for (var n = 0; n < arias.length; n++) {
-    var ar = arias[n];
-    ar.setAttribute("aria-label", ltT(ar.getAttribute("data-i18n-aria") || ar.getAttribute("aria-label") || ""));
-  }
+  var applyAttr = function (attr) {
+    var els = doc.querySelectorAll("[data-i18n-" + attr + "]");
+    for (var j = 0; j < els.length; j++) {
+      var el = els[j];
+      el.setAttribute(attr, ltT(el.getAttribute("data-i18n-" + attr) || el.getAttribute(attr) || ""));
+    }
+  };
+  applyAttr("ph");
+  applyAttr("title");
+  applyAttr("aria");
   if (doc.documentElement) doc.documentElement.setAttribute("lang", LT_CUR === "en" ? "en" : "zh-CN");
 }
 

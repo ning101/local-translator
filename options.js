@@ -1,3 +1,4 @@
+// 设置页：接口/模型/鉴权、语言、并发、发音（来源/音色/试听）、测试连接、清缓存。
 const FIELDS = ["endpoint", "model", "apiKey", "sourceLang", "targetLang", "chunkChars",
   "concurrency", "maxTokens", "temperature", "timeoutMs", "extraRule", "selectionButton",
   "hoverExplain", "hoverSpeak", "uiLang", "ttsRate", "ttsEndpoint", "ttsModel", "ttsApiKey",
@@ -208,6 +209,7 @@ let previewAudio = null;
 let previewUrl = "";
 let previewUtter = null;
 let previewTimer = 0;
+const PREVIEW_DEBOUNCE_MS = 220;   // 试听按钮防抖
 
 function $(id) { return document.getElementById(id); }
 
@@ -1341,6 +1343,7 @@ async function preview(opts) {
   const stale = () => seq !== previewSeq;
   previewTip(ltT("试听中…"));
 
+  try {
   if (src === "api") {
     const s = collect();
     if (!s.ttsModel.trim()) {
@@ -1447,6 +1450,9 @@ async function preview(opts) {
     : langLabel(key);
   previewTip(spoken + " · " + ltT("本机系统发音") + " · " + (v ? v.name : ltT("系统默认")) + " · " + rate + "×" +
     (key === "en" && localLang === "en-GB" && uk === us ? ltT("（系统没有英音音色，沿用美音）") : ""));
+  } catch (e) {
+    previewTip(ltT("试听失败：{err}", { err: e.message || e }), true);
+  }
 }
 
 async function checkVoices() {
@@ -1513,14 +1519,13 @@ async function checkVoices() {
 
 function autoPreview(opts) {
   clearTimeout(previewTimer);
-  previewTimer = setTimeout(() => preview(opts), 220);
+  previewTimer = setTimeout(() => preview(opts), PREVIEW_DEBOUNCE_MS);
 }
 
 // 异步操作按钮加锁：请求期间禁用，避免重复点击发起并发请求、状态互相覆盖。
 // 用 WeakSet 记录已包装的函数，防止同一函数绑到多个按钮时重复包装。
 const busyWrapped = new WeakSet();
 function withBusy(btn, fn) {
-  if (typeof fn !== "function") return fn;
   if (busyWrapped.has(fn)) return fn;
   busyWrapped.add(fn);
   return async function (...args) {
@@ -1652,9 +1657,11 @@ $("checkVoices").addEventListener("click", withBusy($("checkVoices"), checkVoice
 
 if (window.speechSynthesis) {
   try { speechSynthesis.getVoices(); } catch (e) { }
-  speechSynthesis.addEventListener("voiceschanged", () => {
-    if (currentSource() === "local") refreshVoices();
-  });
+  try {
+    speechSynthesis.addEventListener("voiceschanged", () => {
+      if (currentSource() === "local") refreshVoices();
+    });
+  } catch (e) { }
 }
 
 // 其他页面改动设置时同步到本页；用户正在编辑（与加载快照不一致）时跳过，避免覆盖未保存的改动
