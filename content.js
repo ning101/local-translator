@@ -2214,7 +2214,14 @@
     try { input.focus(); } catch (e) {  }
   }
 
-  const mdInline = (s) => String(s)
+  const mdInline = (s) => {
+    // 代码段先抽成占位符，避免里面的 * / _ 被后面的粗体、斜体正则误伤
+    const codes = [];
+    let t = String(s).replace(/`([^`]+)`/g, (m, c) => {
+      codes.push(c);
+      return "\u0000" + (codes.length - 1) + "\u0000";
+    });
+    t = t
 
     .replace(/\\\(([^)]*)\\\)/g, "$1")
     .replace(/\\\[([^\]]*)\\\]/g, "$1")
@@ -2230,10 +2237,11 @@
     .replace(/\\cdot\b/g, "·")
     .replace(/\\ldots\b/g, "…")
     .replace(/\\cdots\b/g, "…")
-    .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(/__([^_]+)__/g, "<strong>$1</strong>")
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    return t.replace(/\u0000(\d+)\u0000/g, (m, i) => "<code>" + codes[+i] + "</code>");
+  };
 
   function mdToHtml(md, opt) {
     const noTable = !!(opt && opt.noTable);
@@ -2967,7 +2975,8 @@
 
   function rememberAudio(key, clip) {
     ttsCache.set(key, clip);
-    if (clip.bytes) bytesByUrl.set(clip.url, clip.bytes);
+    // bytes 只给 CSP 拦 blob 时的 Web Audio 回退用；不拦就不必多存一份。
+    if (blobMediaBlocked && clip.bytes) bytesByUrl.set(clip.url, clip.bytes);
     if (ttsCache.size > TTS_CACHE_MAX) {
       const oldest = ttsCache.keys().next().value;
       const dead = ttsCache.get(oldest);
@@ -3054,35 +3063,15 @@
   }
 
   function apiVoiceFor(lang) {
-    const tag = String(lang || "").trim();
-    const key = speechKeyOf(tag);
-    const map = (cfg.ttsVoiceLangs && typeof cfg.ttsVoiceLangs === "object") ? cfg.ttsVoiceLangs : {};
-    const catalog = (cfg.ttsVoiceCatalog && typeof cfg.ttsVoiceCatalog === "object") ? cfg.ttsVoiceCatalog : {};
-    if (key && key !== "en") {
-      const picked = String(map[key] || map[tag] || "").trim();
-      if (picked) return picked;
-      // 设置页拉取过的候选音色按语言保存，自动检测时直接取该语言的第一个。
-      for (const k of [key, tag]) {
-        const list = catalog[k] || (k ? catalog[String(k).toLowerCase()] : null);
-        if (!Array.isArray(list)) continue;
-        for (const v of list) {
-          const id = String(v || "").trim();
-          if (id) return id;
-        }
-      }
-      // 没有该语言音色时返回空，禁止拿英文音色去读日文/中文。
-      return "";
-    }
-    const us = String(cfg.ttsVoice || "").trim();
-    const uk = String(cfg.ttsVoiceUK || "").trim();
-    return tag.toLowerCase() === "en-gb" ? (uk || us) : us;
+    // 与后台 speechTTS / 设置页试听同一份选择规则（i18n.js ltApiVoiceFor）
+    return ltApiVoiceFor(cfg, lang);
   }
 
   const audioPending = new Map();
 
   function apiAudioUrl(text, lang) {
     const voice = apiVoiceFor(lang);
-    const key = "api|" + (cfg.ttsEndpoint || "") + "|" + (cfg.ttsModel || "") + "|" +
+    const key = "api|" + (cfg.ttsEndpoint || cfg.endpoint || "") + "|" + (cfg.ttsModel || "") +
       voice + "|" + text;
     const hit = ttsCache.get(key);
     if (hit) {
@@ -3490,7 +3479,7 @@
           if (seq !== speakSeq) return;
           try {
             if (c.note) fallbackNote = c.note;
-            const clip = c.api ? await apiAudioUrl(t, lastLang) : await edgeAudioUrl(t, c.edge, lang);
+            const clip = c.api ? await apiAudioUrl(t, lang || lastLang) : await edgeAudioUrl(t, c.edge, lang);
             await playClip(clip, withRate, slot);
             if (seq !== speakSeq) { try { speakTarget(slot).pause(); } catch (e) {  } return; }
             return;
@@ -4110,8 +4099,9 @@
       hoverDot.className = "lt-hoverdot";
       document.documentElement.appendChild(hoverDot);
     }
-    hoverDot.style.left = (x + 14) + "px";
-    hoverDot.style.top = (y + 16) + "px";
+    // 贴右/下边缘时往回钳一点，避免小点出屏（点本身只有 7px）
+    hoverDot.style.left = Math.min(x + 14, window.innerWidth - 15) + "px";
+    hoverDot.style.top = Math.min(y + 16, window.innerHeight - 15) + "px";
     hoverDot.style.display = "block";
   }
 

@@ -293,6 +293,31 @@ function ltSpeechKeyOf(lang) {
   return base;
 }
 
+// 接口发音音色选择，background / content / options 共用：
+// en-GB 用英音（留空回落到美音）；非英文按已存选择 → 候选清单，绝不回退英文音色；英文用美音。
+function ltApiVoiceFor(s, langTag) {
+  var tag = String(langTag || "").trim();
+  var base = ltSpeechKeyOf(tag);
+  var uk = String(s.ttsVoiceUK || "").trim();
+  var def = String(s.ttsVoice || "").trim();
+  var langs = (s.ttsVoiceLangs && typeof s.ttsVoiceLangs === "object") ? s.ttsVoiceLangs : {};
+  var catalog = (s.ttsVoiceCatalog && typeof s.ttsVoiceCatalog === "object") ? s.ttsVoiceCatalog : {};
+  var fromCatalog = function (key) {
+    var list = catalog[key] || (key ? catalog[String(key).toLowerCase()] : null);
+    if (!Array.isArray(list)) return "";
+    for (var i = 0; i < list.length; i++) {
+      var id = String(list[i] || "").trim();
+      if (id) return id;
+    }
+    return "";
+  };
+  if (/^en-GB$/i.test(tag)) return uk || def;
+  if (base && base !== "en") {
+    return String(langs[base] || langs[tag] || fromCatalog(base) || fromCatalog(tag) || "").trim();
+  }
+  return def;
+}
+
 // 系统玩具音色（Albert、Bells、Zarvox 等），content / options 共用
 var LT_NOVELTY_VOICES = new Set([
   "albert", "bad news", "bahh", "bells", "boing", "bubbles", "cellos", "deranged",
@@ -625,6 +650,7 @@ var LT_EN = {
   // ---- 模型侧提示词（缩短用）与错误 ----
   "已取消": "Cancelled",
   "请求超时（超过 {secs} 秒）": "Request timed out (over {secs}s)",
+  "读取设置失败，请刷新页面重试": "Failed to read settings; please reload the page", 
   "连不上 {root}（本机地址或端口不对，服务没起）": "Cannot reach {root} (wrong local address/port, or the server is down)",
   "连不上 {root}（检查接口地址是否正确、服务端是否可访问）": "Cannot reach {root} (check the endpoint URL and server availability)",
   "模型返回空内容。请重试；若频繁出现，可在设置中调大输出长度上限或调小每批字符数":
@@ -724,7 +750,6 @@ var LT_EN = {
     "No API voice selected for {lang}: fetch the voice list in the settings page and save, or use Edge / system speech",
   "还没有选择接口音色：请先在设置页拉取音色列表，再选美音音色":
     "No API voice selected: fetch the voice list in the settings page, then pick a US voice",
-  "发音请求超时（30 秒）": "Speech request timed out (30s)",
   "发音接口返回的是网页，不是音频（状态 {status}）。请检查发音接口地址是否指向 /v1/audio/speech":
     "The speech API returned a web page instead of audio (status {status}). Check that the speech endpoint points to /v1/audio/speech",
   "发音接口返回的不是音频": "The speech API did not return audio",

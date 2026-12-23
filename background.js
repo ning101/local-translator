@@ -411,7 +411,7 @@ function apiUrls(endpoint) {
   if (qi >= 0) cut = Math.min(cut, qi);
   if (hi >= 0) cut = Math.min(cut, hi);
   const raw = raw0.slice(0, cut).replace(/\/+$/, "");
-  const sfx = raw0.slice(cut); // 无查询时为空串，行为与原逻辑完全一致
+  const sfx = raw0.slice(cut); // 无查询时为空串
   if (!raw) return { root: "", chat: "", models: "", speech: "" };
   if (/\/audio\/speech$/i.test(raw)) {
     const root = raw.replace(/\/audio\/speech$/i, "");
@@ -554,6 +554,7 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
     }
     if (sawDone) break;
   }
+  buf += dec.decode();
   if (!sawDone && buf.trim()) handleLine(buf);
   if (sawDone) { try { await reader.cancel(); } catch (e) {  } }
 
@@ -736,7 +737,6 @@ async function callOnce(urls, userText, s, opt) {
         : postJSON(chatUrl, body, ctrl, s.apiKey);
     };
 
-    // 兼容重试：同一个 onDelta 累积语义、缓存键与最多三次发送都保持原样
     const sendWithCompat = async () => {
       let activePlan = compatGet(compatKey);
       let r1 = await send(activePlan);
@@ -767,7 +767,7 @@ async function callOnce(urls, userText, s, opt) {
         try {
           r1 = await send(activePlan);
         } catch (err) {
-          if (extAborted) throw err;
+          if (extAborted || timedOut) throw err;
           break;
         }
         if (r1.res.ok || (r1.res.status !== 429 && r1.res.status < 500)) break;
@@ -845,7 +845,6 @@ function clipText(text, limit) {
   return { text: s.slice(0, limit), clipped: true };
 }
 
-// 以下小工具只搬运各处原有的表达式，返回值/字符串保持逐字一致
 async function resolveSettings(override) {
   return Object.assign({}, await getSettings(), override || {});
 }
@@ -1417,9 +1416,6 @@ function ensureEdgeUaRule() {
   return edgeUaRulePromise;
 }
 
-// 规则只在真正使用 Edge 发音时安装，避免开机后就把所有访问该域名的 WebSocket
-// （包括普通网页自己的连接）都改成 Edge UA。
-
 // Edge 协议本身在 edge-tts.js 里（content.js 共用）；这里只补「后台侧」的两件事：
 // 装 UA 规则、本地算 Sec-MS-GEC。
 // 协议层拿不到 settings，错误文案的语言由最近一次 edgeTTS 调用带进来。
@@ -1489,24 +1485,8 @@ async function speechTTS(text, lang, settings) {
   const url = apiUrls(ep).speech;
   const langTag = String(lang || "").trim();
   const base = speechLangKey(langTag);
-  const uk = String(s.ttsVoiceUK || "").trim();
-  const def = String(s.ttsVoice || "").trim();
-  const langs = (s.ttsVoiceLangs && typeof s.ttsVoiceLangs === "object") ? s.ttsVoiceLangs : {};
-  const catalog = (s.ttsVoiceCatalog && typeof s.ttsVoiceCatalog === "object") ? s.ttsVoiceCatalog : {};
-  const fromCatalog = (key) => {
-    const list = catalog[key] || (key ? catalog[String(key).toLowerCase()] : null);
-    if (!Array.isArray(list)) return "";
-    for (const v of list) {
-      const id = String(v || "").trim();
-      if (id) return id;
-    }
-    return "";
-  };
-  const langVoice = base && base !== "en"
-    ? String(langs[base] || langs[langTag] || fromCatalog(base) || fromCatalog(langTag) || "").trim()
-    : "";
   // 非英文语言绝不能回退到默认英文音色，否则自动检测成日文后仍会用英文音色朗读。
-  const voice = /^en-GB$/i.test(langTag) && uk ? uk : (langVoice || (base && base !== "en" ? "" : def));
+  const voice = ltApiVoiceFor(s, langTag);
   if (!voice) {
     const langDef = base ? langDefOf(base) : null;
     const langName = langDef ? ltText(L, langDef.name) : base;
@@ -1516,11 +1496,13 @@ async function speechTTS(text, lang, settings) {
   }
 
   // 优先请求无损 WAV：sherpa-onnx 这类本地服务直接把 PCM 包成 WAV，省掉一次 mp3 编码。
-  // 个别兼容接口只认 mp3，遇到「格式不支持」的 4xx 再退回一次。
+  // 个别兼容接口只认 mp3，遇到「格式不支持」的 400/406/415/422/501 再退回一次。
+  // 发音超时跟随聊天超时设置，限幅 10s–120s，默认 30s。
+  const ttsTimeout = Math.max(10000, Math.min(120000, Number(s.timeoutMs) || 30000));
   const request = async (fmt) => {
     const body = { model, input: t, voice, response_format: fmt };
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 30000);
+    const timer = setTimeout(() => ctrl.abort(), ttsTimeout);
     try {
       const r = await fetch(url, {
         method: "POST",
@@ -1534,7 +1516,7 @@ async function speechTTS(text, lang, settings) {
       const buf = await r.arrayBuffer().catch(() => new ArrayBuffer(0));
       return { res: r, bytes: new Uint8Array(buf) };
     } catch (e) {
-      throw fetchFailure(e, ltText(L, "发音请求超时（30 秒）"),
+      throw fetchFailure(e, ltText(L, "请求超时（超过 {secs} 秒）", { secs: Math.round(ttsTimeout / 1000) }),
         ltText(L, "连不上 {url}。请检查发音接口地址和服务端状态", { url: redactSecrets(url) }));
     } finally {
       clearTimeout(timer);
@@ -1542,7 +1524,7 @@ async function speechTTS(text, lang, settings) {
   };
 
   let { res, bytes } = await request("wav");
-  if (!res.ok && (res.status === 400 || res.status === 415 || res.status === 422)) {
+  if (!res.ok && (res.status === 400 || res.status === 406 || res.status === 415 || res.status === 422 || res.status === 501)) {
     ({ res, bytes } = await request("mp3"));
   }
 
@@ -1652,23 +1634,27 @@ async function listVoices(settings) {
   if (!ep) throw new Error(ltText(L, "请先在设置页填写接口地址或发音接口地址"));
 
   const urls = voiceListUrls(ep, model);
-  let lastErr = "";
-  for (const url of urls) {
+  // 三个候选地址并行探测（各自 12s 超时），最坏等待从 36s 降到 12s；结果仍按顺序处理。
+  const probes = await Promise.all(urls.map(async (url) => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 12000);
-    let res, raw;
     try {
-      res = await fetch(url, {
+      const res = await fetch(url, {
         headers: { Authorization: authHeader(s.ttsApiKey || s.apiKey) },
         signal: ctrl.signal
       });
-      raw = await res.text().catch(() => "");
+      const raw = await res.text().catch(() => "");
+      return { url, res, raw };
     } catch (e) {
-      lastErr = fetchFailure(e, ltText(L, "请求超时"), ltText(L, "连不上 {url}", { url })).message;
-      continue;
+      return { url, error: fetchFailure(e, ltText(L, "请求超时"), ltText(L, "连不上 {url}", { url })).message };
     } finally {
       clearTimeout(timer);
     }
+  }));
+  let lastErr = "";
+  for (const p of probes) {
+    if (p.error) { lastErr = p.error; continue; }
+    const res = p.res;
     if (res.status === 401 || res.status === 403) {
       throw new Error(ltText(L, "语音接口鉴权失败（{status}）。请检查发音 API Key", { status: res.status }) + statusHint(res.status, L));
     }
@@ -1676,14 +1662,14 @@ async function listVoices(settings) {
       lastErr = "HTTP " + res.status;
       continue;
     }
-    if (looksLikeHtml(raw)) {
+    if (looksLikeHtml(p.raw)) {
       lastErr = ltText(L, "接口返回了网页，不是音色列表");
       continue;
     }
     let data;
-    try { data = JSON.parse(raw); } catch (e) { lastErr = ltText(L, "返回内容不是 JSON"); continue; }
+    try { data = JSON.parse(p.raw); } catch (e) { lastErr = ltText(L, "返回内容不是 JSON"); continue; }
     const voices = voiceEntriesOf(data);
-    if (voices.length) return { voices, source: "api", url };
+    if (voices.length) return { voices, source: "api", url: p.url };
     if (data && data.error) {
       lastErr = typeof data.error === "string" ? data.error : (data.error.message || ltText(L, "接口报错"));
     } else {
@@ -1762,6 +1748,7 @@ async function listModels(settings, purpose) {
   let res = null;
   let raw = "";
   let url = urls[0];
+  let lastErr = null;
   for (const candidate of urls) {
     url = candidate;
     const ctrl = new AbortController();
@@ -1769,8 +1756,10 @@ async function listModels(settings, purpose) {
     try {
       res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
     } catch (e) {
-      throw fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
+      lastErr = fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
         ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url: redactSecrets(url) }));
+      res = null;
+      continue;
     } finally {
       clearTimeout(timer);
     }
@@ -1778,6 +1767,7 @@ async function listModels(settings, purpose) {
     if (res.ok) break;
     if (!isSpeech || (res.status !== 404 && res.status !== 405)) break;
   }
+  if (!res) throw lastErr;
 
   if (looksLikeHtml(raw)) {
     throw new Error(ltText(L, "接口返回的是网页而不是 JSON，可能被登录页或代理拦截。请检查接口地址、鉴权配置与服务端日志"));

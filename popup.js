@@ -1,4 +1,4 @@
-// 弹窗只用到完整默认值中的一个子集；保持原来的写入字段集合不变
+// 弹窗只用到完整默认值中的一个子集
 const DEFAULTS = {
   endpoint: LT_DEFAULTS.endpoint, model: LT_DEFAULTS.model,
   sourceLang: LT_DEFAULTS.sourceLang, targetLang: LT_DEFAULTS.targetLang,
@@ -8,7 +8,7 @@ const DEFAULTS = {
 };
 
 // 弹窗里几处设置开关共用的读改写：串行化，避免快速连续切换时两次 get
-// 拿到同一份旧快照、后写的 set 覆盖先写的字段。字段合并顺序与原来逐处手写一致。
+// 拿到同一份旧快照、后写的 set 覆盖先写的字段。
 let popupSettingsChain = Promise.resolve();
 function updateSettings(patch) {
   popupSettingsChain = popupSettingsChain.then(async () => {
@@ -169,8 +169,8 @@ async function refreshState() {
 document.getElementById("translate").addEventListener("click", async () => {
   const mode = document.getElementById("mode").value;
   await updateSettings({ mode });
-  await tellTab({ type: "toggleTranslate", mode });
-  window.close();
+  const ok = await tellTab({ type: "toggleTranslate", mode });
+  if (ok) window.close();
 });
 
 document.getElementById("assistant").addEventListener("click", async () => {

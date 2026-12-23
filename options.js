@@ -339,10 +339,20 @@ function voiceCacheTip() {
   }
 }
 
-async function load() {
+// 串行化加载：onChanged 与初始加载并发时避免交错写回
+let loadChain = Promise.resolve();
+function load() {
+  loadChain = loadChain.then(loadSettings).catch(() => { });
+  return loadChain;
+}
+
+async function loadSettings() {
   const res = await new Promise((resolve) => {
-    chrome.runtime.sendMessage({ type: "getSettings" }, (r) => resolve(r || {}));
+    chrome.runtime.sendMessage({ type: "getSettings" }, (r) => {
+      resolve(chrome.runtime.lastError ? null : (r || {}));
+    });
   });
+  if (!res) { voiceTip(ltT("读取设置失败，请刷新页面重试"), true); return; }
   const s = Object.assign({}, DEFAULTS, res.settings || {});
   // 先定界面语言，再填语言下拉，标签才会跟着语言走
   ltSetLang(s.uiLang);
@@ -428,6 +438,7 @@ async function applyUiLang(raw) {
   syncToggleKeyLabel();
   updateBrowserLangHint(raw);
   await persistUiLang(raw);
+  loadedSnapshot = JSON.stringify(collect());
 }
 
 // 只写 uiLang，其余设置保持原样（避免把表单里没保存的改动一起写进去）
@@ -828,22 +839,15 @@ function setStored(src, which, value) {
   voiceStore[src][which] = String(value || "").trim();
 }
 
-// 与运行时（content 的 apiVoiceFor / background 的 speechTTS）一致地取某语言的接口音色：
+// 统一经 ltApiVoiceFor 取某语言的接口音色：
 // 先看已保存的选择，再看拉取列表时存下的候选（ttsVoiceCatalog），否则试听会误报「未选音色」。
 function apiVoiceForLang(key, lang) {
-  const saved = String(((voiceStore.api && voiceStore.api.langs) || {})[key] || "").trim();
-  if (saved) return saved;
-  const catalog = apiVoiceCatalog || {};
-  const tag = String(lang || "").trim();
-  for (const k of [key, tag]) {
-    const list = k ? (catalog[k] || catalog[String(k).toLowerCase()]) : null;
-    if (!Array.isArray(list)) continue;
-    for (const v of list) {
-      const id = String(v || "").trim();
-      if (id) return id;
-    }
-  }
-  return "";
+  return ltApiVoiceFor({
+    ttsVoice: voiceStore.api.us,
+    ttsVoiceUK: voiceStore.api.uk,
+    ttsVoiceLangs: voiceStore.api.langs,
+    ttsVoiceCatalog: apiVoiceCatalog
+  }, lang);
 }
 
 function apiSplit(langCode) {
