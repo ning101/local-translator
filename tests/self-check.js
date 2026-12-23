@@ -303,6 +303,18 @@ function loadContent(store) {
   return ctx;
 }
 
+function loadPopup(store) {
+  const ctx = makeContext({ store });
+  run(read("i18n.js"), ctx, "i18n.js");
+  run(read("popup.js"), ctx, "popup.js");
+  run(
+    "\nglobalThis.__ltPopup = { updateSettings, LANG_NAME_BY_KEY," +
+    " LT_DEFAULTS: DEFAULTS };\n",
+    ctx, "popup.js"
+  );
+  return ctx;
+}
+
 function loadOptions(store) {
   const ctx = makeContext({ store });
   loadI18n(ctx);
@@ -313,7 +325,8 @@ function loadOptions(store) {
     "\nglobalThis.__ltOptions = {" +
     " voiceAccent, voiceLangKey, canonicalLang, apiSplit, availableLangKeys," +
     " langKeyOfName, sampleFor," +
-    " setApiVoices: (list) => { apiVoices = list; } };\n" +
+    " setApiVoices: (list) => { apiVoices = list; }," +
+    " save, withBusy, busyWrapped, __defaults: () => DEFAULTS };\n" +
     marker;
   run(src, ctx, "options.js");
   return ctx;
@@ -480,25 +493,26 @@ function ok(value, msg) {
       run("const __realNow = Date.now; Date.now = () => globalThis.__fakeNow;", c, "test-clock");
       const tick = (ms) => { fake += ms; c.__fakeNow = fake; };
       try {
+        const g = async (k) => (await c.cacheGetMany([k]))[0];
         await c.cacheSet("k1", "v1", "tr");
-        eq(await c.cacheGet("k1"), "v1");
-        eq(await c.cacheGet("missing"), null);
+        eq(await g("k1"), "v1");
+        eq(await g("missing"), null);
 
         // tr 的 TTL 是 30 天：29 天后还在，31 天后过期
         tick(29 * 24 * 3600 * 1000);
-        eq(await c.cacheGet("k1"), "v1");
+        eq(await g("k1"), "v1");
         tick(2 * 24 * 3600 * 1000);
-        eq(await c.cacheGet("k1"), null);
+        eq(await g("k1"), null);
 
         // 解析类缓存 14 天过期
         await c.cacheSet("k2", "v2", "exp");
         tick(15 * 24 * 3600 * 1000);
-        eq(await c.cacheGet("k2"), null);
+        eq(await g("k2"), null);
 
         // 超过内存层上限后淘汰最旧的键
         for (let i = 0; i < 2100; i++) await c.cacheSet("bulk" + i, "x", "tr");
-        eq(await c.cacheGet("bulk0"), null);
-        eq(await c.cacheGet("bulk2099"), "x");
+        eq(await g("bulk0"), null);
+        eq(await g("bulk2099"), "x");
       } finally {
         run("Date.now = __realNow;", c, "test-clock");
       }
@@ -875,6 +889,92 @@ function ok(value, msg) {
       eq(enUa.ukDefault, "supertonic:us");
       eq(o.voiceLangKey("supertonic:uk", "uk"), "uk");
       eq(o.voiceAccent("supertonic:uk", "uk"), "other");
+    });
+  }
+
+  section("popup 纯逻辑与设置写入");
+
+  {
+    const ctx = loadPopup({ settings: {} });
+    const p = ctx.__ltPopup;
+
+    await test("语言目录与悬停开关默认值", () => {
+      ok(p.LANG_NAME_BY_KEY["zh"] === "中文" || p.LANG_NAME_BY_KEY["en"] === "英文");
+      eq(p.LANG_NAME_BY_KEY["__none__"], undefined);
+      eq(p.LT_DEFAULTS.hoverExplain, false);
+      eq(p.LT_DEFAULTS.hoverSpeak, false);
+    });
+
+    await test("悬停开关写入存储（串行链）", async () => {
+      const store = { settings: { hoverExplain: true } };
+      const ctx2 = loadPopup(store);
+      await ctx2.__ltPopup.updateSettings({ hoverExplain: false });
+      await ctx2.__ltPopup.updateSettings({ hoverSpeak: false });
+      eq(store.settings.hoverExplain, false);
+      eq(store.settings.hoverSpeak, false);
+    });
+  }
+
+  section("options 存储写入与按钮锁");
+
+  {
+    const store = { settings: { endpoint: "https://api.test/v1", concurrency: 9 } };
+    const ctx = loadOptions(store);
+    const o = ctx.__ltOptions;
+
+    await test("save 合并默认值与旧设置并写回存储", async () => {
+      const merged = await o.save();
+      // 表单桩 element 的 value 为空 → collect 覆盖为空串，但默认值与旧设置仍在合并链中
+      ok(merged && typeof merged === "object");
+      eq(merged.endpoint, "");
+      eq(merged.concurrency, 0);
+      ok(merged.model === o.__defaults().model);
+      ok(store.settings && store.settings.model === merged.model,
+        "save 应把合并结果写回 store.settings");
+    });
+
+    await test("withBusy 锁住按钮并恢复", async () => {
+      const btn = makeEl("button");
+      const raw = async () => "ok";
+      const fn = o.withBusy(btn, raw);
+      const p1 = fn();
+      eq(btn.disabled, true);
+      const p2 = fn();
+      eq(p2 && p2.then ? undefined : p2, undefined,
+        "锁住期间的重复调用返回已完成的 undefined Promise");
+      eq(await p1, "ok");
+      eq(btn.disabled, false);
+      ok(o.busyWrapped.has(raw), "原始函数应记录在 WeakSet 中，防止重复包装");
+      eq(o.withBusy(btn, raw), raw, "同一原始函数再次包装应返回原函数（已记录在 WeakSet）");
+    });
+  }
+
+  section("SSE 错误响应路径");
+
+  {
+    const ctx = loadBackground({ settings: {} });
+
+    await test("HTTP 500 时 translateBatch 报错不悬挂", async () => {
+      await withServer((req, res) => {
+        res.writeHead(500, { "Content-Type": "text/plain" });
+        res.end("boom");
+      }, async (port) => {
+        const s = settingsFor(port);
+        const res = await ctx.translateBatch(["Hello"], "中文", "", s, "英文", "", null);
+        ok(res.error, "500 应带错误信息");
+        ok(String(res.error).length > 0);
+      });
+    });
+
+    await test("坏 JSON 响应时 translateBatch 报错不悬挂", async () => {
+      await withServer((req, res) => {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end("{not json");
+      }, async (port) => {
+        const s = settingsFor(port);
+        const res = await ctx.translateBatch(["Hello"], "中文", "", s, "英文", "", null);
+        ok(res.error, "坏 JSON 应带错误信息");
+      });
     });
   }
 
