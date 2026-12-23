@@ -15,7 +15,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | `edge-tts.js` | 共用 Edge 朗读协议（`LT_EDGE`）：WebSocket 建连、`Sec-MS-GEC` 票据、SSML、分片收流 |
 | `background.js` | Service Worker：模型协议兼容、SSE 流式响应、批量翻译与二分重试、缓存、Edge TTS、接口发音、DNR 规则、右键菜单、页面状态同步 |
 | `content.js` / `content.css` | 页面文本采集与译文注入、解析面板、翻译助手、悬停小卡、播放器 |
-| `popup.html` / `popup.js` | 扩展弹窗：翻译/恢复、模式、源/目标语言、音色、悬停开关 |
+| `popup.html` / `popup.js` | 扩展弹窗：翻译/恢复、模式、源/目标语言、音色、悬停开关、词卡自动发音开关 |
 | `options.html` / `options.js` | 设置页：接口、模型、鉴权、语言、并发、发音（来源/音色/试听）、测试连接、清缓存 |
 | `_locales/en`、`_locales/zh_CN` | 商店与工具栏的四条消息（appName/appDesc/actionTitle/cmdTranslatePage） |
 | `tools/pack-edge.sh` | 生成商店提交用 zip：显式 `FILES` 数组、`zip`/python3 双路径、逐文件存在性与包内完整性自检 |

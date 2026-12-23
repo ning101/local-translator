@@ -466,6 +466,9 @@ function clampNum(v, min, max, fallback) {
   return Math.min(max, Math.max(min, n));
 }
 
+// 会被 clamp 的数值字段；保存时的「已调整」提示只应针对它们。
+const NUMERIC_FIELDS = ["chunkChars", "concurrency", "maxTokens", "temperature", "timeoutMs", "ttsRate"];
+
 let lastClampedFields = [];
 
 function collect() {
@@ -475,7 +478,7 @@ function collect() {
     if (!el) continue;
     if (el.type === "checkbox") { out[k] = !!el.checked; continue; }
     let v = el.value;
-    if (["chunkChars", "concurrency", "maxTokens", "temperature", "timeoutMs", "ttsRate"].includes(k)) {
+    if (NUMERIC_FIELDS.includes(k)) {
       v = Number(v);
     }
     out[k] = v;
@@ -490,7 +493,9 @@ function collect() {
   out.ttsRate = clampNum(out.ttsRate, 0.5, 1.5, DEFAULTS.ttsRate);
   const rawConc = Math.round(Number(out.concurrency));
   out.concurrency = (rawConc >= 0 && rawConc <= 6) ? rawConc : 0;
-  const clamped = Object.keys(out).filter((k) =>
+  // 只检查数值字段：旧写法对全部字段做 Number() 比较，""/false 会转成 0，
+  // 把未勾选的复选框与空文本框也误报成「超出范围」。
+  const clamped = NUMERIC_FIELDS.filter((k) =>
     k in beforeClone && Number.isFinite(Number(beforeClone[k])) &&
     Number(beforeClone[k]) !== out[k]);
   lastClampedFields = clamped;
@@ -1183,11 +1188,12 @@ async function persistModels(model, ttsModel) {
 async function fetchModels() {
   const s = await save();
   status(ltT("正在读取模型列表…"));
-  // 一个按钮同时拉对话模型和发音模型。发音模型必须单独问一次：
-  // 即使发音接口地址留空、沿用对话接口，/v1/models 也可能只列对话模型，
-  // 发音模型只在 /v1/audio/models 里（本地 TTS 服务就是这样）。
+  // 一个按钮同时拉对话模型和发音模型。两边都从 /v1/models 取；
+  // 发音接口地址填了才可能与对话接口不同，需要问两次，留空时同一接口一次就够。
   const chatRes = await requestModels(s, "chat");
-  const speechRes = await requestModels(s, "speech");
+  const speechRes = String(s.ttsEndpoint || "").trim()
+    ? await requestModels(s, "speech")
+    : chatRes;
 
   const chatModels = chatRes.models || [];
   // 发音接口没返回发音模型时，再退回到对话接口列表里找（有些服务把两类模型混在 /v1/models）
@@ -1227,7 +1233,7 @@ async function fetchModels() {
   } else if (ttsErr) {
     parts.push(ltT("发音模型拉取失败：{err}", { err: ttsErr }));
   } else {
-    parts.push(ltT("没找到发音模型；请确认发音接口地址指向提供 /v1/audio/models 的服务"));
+    parts.push(ltT("没找到发音模型；请确认接口地址指向提供 /v1/models 的服务"));
   }
   status(ltT("{items}{skipped}，记得点保存", {
     items: parts.join("、"),

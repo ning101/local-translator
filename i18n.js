@@ -349,6 +349,7 @@ var LT_EN = {
   "撤销本页译文，恢复原文": "Remove this page's translations and restore the original text",
   "快捷键 {key} 切换翻译；译文中途点左下角状态条可停止。": "Shortcut {key} toggles translation; click the status bar at the bottom left to stop.",
   "页面悬停约 1 秒弹卡片：{state}": "Hover card after ~1s: {state}",
+  "词卡自动发音：{state}": "Word card speaks automatically: {state}",
   "开": "on",
   "关": "off",
   "显示方式": "Display",
@@ -455,8 +456,8 @@ var LT_EN = {
   "（暂无模型，点拉取列表）": "(No models yet — press Fetch list)",
   "填写语音模型 ID": "Speech model ID",
   "选择或手填发音模型 ID": "Pick or type a speech model ID",
-  "发音模型优先从 /v1/audio/models 读取，缺失时回退 /v1/models；音色从 /v1/audio/voices 或 /v1/voices 读取。":
-    "Speech models come from /v1/audio/models when available, falling back to /v1/models; voices come from /v1/audio/voices or /v1/voices.",
+  "发音模型与对话模型都从 /v1/models 读取；音色从 /v1/audio/voices 或 /v1/voices 读取。":
+    "Speech and chat models both come from /v1/models; voices come from /v1/audio/voices or /v1/voices.",
   "发音接口地址": "Speech endpoint",
   "留空沿用上面的接口地址": "Empty reuses the endpoint above",
   "https://你的接口地址/v1 或完整 /audio/speech": "https://your-endpoint/v1 or a full /audio/speech URL",
@@ -697,8 +698,8 @@ var LT_EN = {
   "对话模型读取失败：{err}，请检查接口地址和 Key": "Chat model fetch failed: {err}. Check the endpoint and key",
   "找到 {n} 个发音模型（{name}）": "Found {n} speech models ({name})",
   "发音模型拉取失败：{err}": "Speech model fetch failed: {err}",
-  "没找到发音模型；请确认发音接口地址指向提供 /v1/audio/models 的服务":
-    "No speech model found; point the speech endpoint at a service providing /v1/audio/models",
+  "没找到发音模型；请确认接口地址指向提供 /v1/models 的服务":
+    "No speech model found; point the endpoint at a service providing /v1/models",
   "（已过滤 {m} 个其他类型模型）": " ({m} other model types filtered out)",
   "接口发音还没选音色，先点「拉取音色列表」": "No API voice selected yet; press “Fetch voice list”",
   "接口发音还没选「{lang}」音色，先拉取音色列表": "No {lang} voice selected for API speech; fetch the voice list first",

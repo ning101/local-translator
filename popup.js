@@ -1,4 +1,4 @@
-// 扩展弹窗：翻译/恢复、模式、源/目标语言、音色、悬停开关。
+// 扩展弹窗：翻译/恢复、模式、源/目标语言、音色、悬停开关、词卡自动发音开关。
 // 弹窗只用到完整默认值中的一个子集
 const DEFAULTS = {
   endpoint: LT_DEFAULTS.endpoint, model: LT_DEFAULTS.model,
@@ -100,6 +100,7 @@ async function load() {
   document.getElementById("mode").value = s.mode || "dual";
   document.getElementById("voice").value = s.voiceId === "api" || s.voiceId === "local" ? s.voiceId : "edge";
   paintHover(!!s.hoverExplain);
+  paintHoverSpeak(!!s.hoverSpeak);
   return s;
 }
 
@@ -109,6 +110,14 @@ function paintHover(on) {
   btn.setAttribute("aria-pressed", on ? "true" : "false");
   document.getElementById("hoverLabel").textContent =
     ltT("页面悬停约 1 秒弹卡片：{state}", { state: on ? ltT("开") : ltT("关") });
+}
+
+function paintHoverSpeak(on) {
+  const btn = document.getElementById("hoverSpeak");
+  btn.classList.toggle("on", on);
+  btn.setAttribute("aria-pressed", on ? "true" : "false");
+  document.getElementById("hoverSpeakLabel").textContent =
+    ltT("词卡自动发音：{state}", { state: on ? ltT("开") : ltT("关") });
 }
 
 function setTabAvailable(ok, msg) {
@@ -235,6 +244,19 @@ document.getElementById("hover").addEventListener("click", async () => {
   });
   await popupSettingsChain;
   paintHover(on);
+});
+
+document.getElementById("hoverSpeak").addEventListener("click", async () => {
+  // 与悬停开关同一串行链：连点时每次都能读到上一次写入的值再翻转。
+  let on = false;
+  popupSettingsChain = popupSettingsChain.then(async () => {
+    const got = await chrome.storage.local.get("settings");
+    on = !(got.settings && got.settings.hoverSpeak);
+    const s = Object.assign({}, DEFAULTS, got.settings || {}, { hoverSpeak: on });
+    await chrome.storage.local.set({ settings: s });
+  });
+  await popupSettingsChain;
+  paintHoverSpeak(on);
 });
 
 let bgFailed = false;

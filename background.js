@@ -1710,7 +1710,9 @@ async function listVoices(settings) {
 
 // OpenAI 官方 /v1/models 的 Model 对象是 {id, object:"model", created, owned_by}，
 // 没有 type 字段；兼容服务可能另带 type/model_type/category 等提示。
-// 先看显式提示，再按官方语音模型 ID（tts-1 / tts-1-hd / gpt-4o-mini-tts）兜底。
+// 先看显式提示，再按已知 TTS 引擎名（piper / sherpa / kokoro 等）与官方语音模型
+// ID（tts-1 / tts-1-hd / gpt-4o-mini-tts）判定；带 context_length / reasoning
+// 字段的按 LLM 处理。
 const MODEL_SPEECH = "speech";
 const MODEL_CHAT = "chat";
 const MODEL_OTHER = "other";
@@ -1718,6 +1720,8 @@ const SPEECH_HINT_RE = /(^|[\s\-_/])(tts|speech|voice|audio[\s\-_/]?speech|text[
 const CHAT_HINT_RE = /(chat|completion|language|llm|(^|[\s\-_/])text($|[\s\-_/]))/i;
 const OTHER_HINT_RE = /(embed|rerank|bge|e5-|gte-|whisper|transcribe|asr|realtime|image|dall[\s\-_]?e|moderation)/i;
 const SPEECH_ID_RE = /(^|[-_/])(tts|speech|text[-_]?to[-_]?speech)($|[-_/0-9])|^gpt-4o-mini-tts$/i;
+// 本地 TTS 引擎名：piper / sherpa-onnx / kokoro 等按名字就是发音模型。
+const TTS_ENGINE_ID_RE = /(^|[-_/.])(piper|sherpa|kokoro|vits|bark)($|[-_/.0-9])/i;
 
 function modelTypeOf(entry) {
   const m = typeof entry === "string" ? { id: entry } : (entry || {});
@@ -1748,7 +1752,11 @@ function modelTypeOf(entry) {
   if (OTHER_HINT_RE.test(hint)) return { id, type: MODEL_OTHER };
   if (CHAT_HINT_RE.test(hint)) return { id, type: MODEL_CHAT };
   if (OTHER_HINT_RE.test(id)) return { id, type: MODEL_OTHER };
-  if (SPEECH_ID_RE.test(id)) return { id, type: MODEL_SPEECH };
+  if (TTS_ENGINE_ID_RE.test(id) || SPEECH_ID_RE.test(id)) return { id, type: MODEL_SPEECH };
+  // 没有显式提示也不是已知引擎名时，带 context_length / reasoning 字段的是 LLM。
+  if (m.context_length != null || m.contextLength != null || m.reasoning != null) {
+    return { id, type: MODEL_CHAT };
+  }
   return { id, type: MODEL_CHAT };
 }
 
@@ -1764,33 +1772,21 @@ async function listModels(settings, purpose) {
     : s.apiKey;
   ensureConfig({ endpoint, model: "_list_" });
   const base = apiUrls(endpoint);
-  // 发音模型优先问 TTS 服务自己的 /v1/audio/models；没有这个端点时回退 /v1/models（OpenAI 官方）。
-  const urls = isSpeech
-    ? [base.speech.replace(/\/audio\/speech$/i, "/audio/models"), base.models]
-    : [base.models];
-  let res = null;
-  let raw = "";
-  let url = urls[0];
-  let lastErr = null;
-  for (const candidate of urls) {
-    url = candidate;
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 15000);
-    try {
-      res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
-    } catch (e) {
-      lastErr = fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
-        ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url: redactSecrets(url) }));
-      res = null;
-      continue;
-    } finally {
-      clearTimeout(timer);
-    }
-    raw = await res.text().catch(() => "");
-    if (res.ok) break;
-    if (!isSpeech || (res.status !== 404 && res.status !== 405)) break;
+  // 对话与发音模型都从 /v1/models 取：发音接口地址留空时沿用对话接口，
+  // 两类模型在同一份列表里按 modelTypeOf 分类。
+  const url = base.models;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  let res;
+  try {
+    res = await fetch(url, { headers: { Authorization: authHeader(apiKey) }, signal: ctrl.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    throw fetchFailure(e, ltText(L, "拉取模型列表超时（15 秒）"),
+      ltText(L, "连不上 {url}。请检查设置里的接口地址和服务端状态", { url: redactSecrets(url) }));
   }
-  if (!res) throw lastErr;
+  clearTimeout(timer);
+  const raw = await res.text().catch(() => "");
 
   if (looksLikeHtml(raw)) {
     throw new Error(ltText(L, "接口返回的是网页而不是 JSON，可能被登录页或代理拦截。请检查接口地址、鉴权配置与服务端日志"));

@@ -630,6 +630,13 @@ function ok(value, msg) {
       eq(ctx.modelTypeOf("tts-1").type, "speech");
       eq(ctx.modelTypeOf("gpt-4o").type, "chat");
       eq(ctx.modelTypeOf("text-embedding-3-small").type, "other");
+      // 已知本地 TTS 引擎名按名字判定
+      eq(ctx.modelTypeOf("piper").type, "speech");
+      eq(ctx.modelTypeOf("sherpa-onnx").type, "speech");
+      eq(ctx.modelTypeOf("kokoro-en").type, "speech");
+      // 带 context_length / reasoning 字段的按 LLM 判定
+      eq(ctx.modelTypeOf({ id: "llama-3.1-8b", context_length: 131072 }).type, "chat");
+      eq(ctx.modelTypeOf({ id: "mymodel", reasoning: true }).type, "chat");
       eq(ctx.voiceEntriesOf({ voices: [{ id: "a", lang: "en-US" }, { id: "a" }, "b"] }),
         [{ id: "a", lang: "en-US" }, { id: "b", lang: "" }]);
       eq(ctx.voiceEntriesOf({ voices: { x: "zh-CN" } }), [{ id: "x", lang: "zh-CN" }]);
