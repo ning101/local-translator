@@ -32,8 +32,8 @@ const ORIGIN_RULE_ID = 9101;
 const SETTINGS_CACHE_TTL_MS = 5000;   // getSettings 结果缓存时长
 const DELTA_THROTTLE_MS = 45;         // 批量翻译流式增量的最小间隔
 const THROTTLE_PUSH_MS = 60;          // 流式预览节流（解析/追问/助手）
-const MAX_OUT_MIN = 512;              // maxTokens 下限
-const MAX_OUT_MAX = 8192;             // maxTokens 上限
+const MAX_OUT_MIN = 200;              // maxTokens 下限（与选项页钳制范围一致）
+const MAX_OUT_MAX = 8000;             // maxTokens 上限（与选项页钳制范围一致）
 const MAX_OUT_FLOOR = 256;            // 按字符数估算输出预算时的底数
 const MAX_OUT_BOOST = 800;            // 重试加预算时的最小增量
 const HOOK_MAX_LEN = 40;              // 失败钩子文本截断长度
@@ -51,8 +51,11 @@ function endpointDomain(endpoint) {
   }
 }
 
+// 连续改 endpoint 时两次调用可能并发；用代号让过期调用放弃写规则，避免最终规则对应旧域名。
+let dnrGen = 0;
 async function installLocalOriginRules(endpoint, ttsEndpoint) {
   if (!chrome.declarativeNetRequest) return;
+  const gen = ++dnrGen;
   try {
     if (endpoint === undefined || ttsEndpoint === undefined) {
       const got = await chrome.storage.local.get("settings");
@@ -78,6 +81,7 @@ async function installLocalOriginRules(endpoint, ttsEndpoint) {
         resourceTypes: ["xmlhttprequest"]
       }
     }] : [];
+    if (gen !== dnrGen) return;
     await chrome.declarativeNetRequest.updateDynamicRules({
       removeRuleIds: [ORIGIN_RULE_ID],
       addRules
@@ -103,7 +107,9 @@ function authHeader(apiKey) {
 function redactSecrets(text) {
   return String(text == null ? "" : text)
     .replace(/([?&][^=&]*?(?:api[_-]?key|token|secret|password|auth)[^=&]*?=)[^&#\s]*/gi, "$1***")
-    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, "$1***");
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{6,}/gi, "$1***")
+    // 服务端回显裸密钥（无 Bearer 前缀）时同样遮掉
+    .replace(/\b(sk|pk|proj)-[A-Za-z0-9_\-]{12,}\b/gi, "$1-***");
 }
 
 function statusHint(status, L) {
@@ -185,6 +191,9 @@ async function getSettings() {
   }
   const rawConc = (s.concurrency === "" || s.concurrency == null) ? 0 : Math.round(Number(s.concurrency));
   s.concurrency = (rawConc >= 0 && rawConc <= 6) ? rawConc : 0;
+  // temperature 与选项页钳制范围对齐：旧存储里的越界值不要原样发给接口
+  const rawTemp = Number(s.temperature);
+  s.temperature = Number.isFinite(rawTemp) ? Math.max(0, Math.min(2, rawTemp)) : 0;
 
   if (gen === settingsGen) {
     settingsCache = s;
@@ -408,7 +417,7 @@ function ensureCacheVersion() {
           memCache.clear();
           await withKv("readwrite", (store) => { store.clear(); store.put(CACHE_VER, "__ver__"); });
         }
-      } catch (e) {  }
+      } catch (e) { cacheVerPromise = null; }
     })();
   }
   return cacheVerPromise;
@@ -525,12 +534,14 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
   let streamErr = "";
   let sawDone = false;
 
-  const handleLine = (rawLine) => {
-    const line = rawLine.trim();
-    if (!line.startsWith("data:")) return;
-    const payload = line.slice(5).trim();
+  // SSE 规范：同一事件的多个 data: 行要用换行拼接后再解析，空行才是事件边界。
+  // 旧实现逐行独立 parse，多行载荷会被静默丢弃。
+  let dataLines = [];
+  const flushEvent = () => {
+    if (!dataLines.length) return;
+    const payload = dataLines.join("\n");
+    dataLines = [];
     if (payload === "[DONE]") { sawDone = true; return; }
-    if (!payload) return;
     let j;
     try { j = JSON.parse(payload); } catch (e) { return; }
     if (j.error) {
@@ -551,6 +562,12 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
 
     if (typeof d.reasoning === "string") reasoning += d.reasoning;
     else if (typeof d.reasoning_content === "string") reasoning += d.reasoning_content;
+  };
+  const handleLine = (rawLine) => {
+    const line = rawLine.trim();
+    if (!line) { flushEvent(); return; }
+    if (!line.startsWith("data:")) return;
+    dataLines.push(line.slice(5).trim());
   };
 
   try {
@@ -573,11 +590,15 @@ async function postStreamJSON(url, body, ctrl, apiKey, onDelta) {
     try { await reader.cancel(); } catch (e) {  }
   }
   buf += dec.decode();
-  if (!sawDone && buf.trim()) handleLine(buf);
+  if (!sawDone) {
+    if (buf.trim()) handleLine(buf);
+    flushEvent();
+  }
 
   // 流中途报错：即使已产出部分内容也不可信，交给上层重试
   if (streamErr) {
-    return { res: { ok: false, status: 502 }, raw: streamErr, data: null };
+    // deterministic：错误来自流内载荷而非连接问题，退避重试无益
+    return { res: { ok: false, status: 502, deterministic: true }, raw: streamErr, data: null };
   }
 
   // 既没有 finish_reason 也没有 [DONE]，通常说明连接被提前关闭，按截断处理
@@ -736,7 +757,14 @@ async function callOnce(urls, userText, s, opt) {
     if (opt.signal.aborted) { extAborted = true; ctrl.abort(); }
     else opt.signal.addEventListener("abort", onExtAbort, { once: true });
   }
-  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, opt.timeoutMs);
+  // 超时计时器在每次发送前重置：兼容重试与退避等待不应计入同一次超时，
+  // 否则等待中被 abort 会误报「请求超时」而非真实错误。
+  let timer = null;
+  const armTimer = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, opt.timeoutMs);
+  };
+  armTimer();
   const chatUrl = urls.chat;
   const root = urls.root;
   const compatKey = chatUrl + "|" + s.model;
@@ -758,6 +786,7 @@ async function callOnce(urls, userText, s, opt) {
       r.data.choices[0].finish_reason) || "";
 
     const send = (plan) => {
+      armTimer();
       const body = requestBody(s, opt, messages, plan);
       return stream
         ? postStreamJSON(chatUrl, body, ctrl, s.apiKey, opt.onDelta)
@@ -783,8 +812,11 @@ async function callOnce(urls, userText, s, opt) {
     };
     let { r1, activePlan } = await sendWithCompat();
 
+    // 确定性失败（流内错误载荷、llama.cpp 未知模板拒绝）退避重试无益，直接抛出
+    const deterministic = !!(r1.res.deterministic ||
+      (r1.res.status === 500 && /jinja\s+exception|while\s+executing\s+callExpression|raise\\?_exception/i.test(String(r1.raw || ""))));
     // 429 限流 / 5xx 瞬时故障：做有限次退避重试（此时尚未产出内容，重试安全）
-    if (!r1.res.ok && (r1.res.status === 429 || r1.res.status >= 500)) {
+    if (!r1.res.ok && !deterministic && (r1.res.status === 429 || r1.res.status >= 500)) {
       const retryAfter = Number(r1.res.headers && r1.res.headers.get("Retry-After"));
       let delay = retryAfter > 0 ? Math.min(5000, retryAfter * 1000) : 800;
       for (let attempt = 0; attempt < 2; attempt++) {
@@ -1015,7 +1047,7 @@ function buildPlainPrompt(text, sourceLang, targetLang, extraRule, L) {
     "\n\n" + text;
 }
 
-const LINE_MARKER_RE = /^\s*(?:[-*•]\s*)?(?:\*\*\s*)?(?:@@?(\d+)(?:[.、:：)\]]|\s|$)|\[@\s*(\d+)\s*\]|\[#\s*(\d+)\s*#?\]|\[\s*(\d+)\s*\]|【\s*(\d+)\s*】|(\d+)\s*[.、)]\s+)\s*(?:\*\*\s*)?(.*)$/;
+const LINE_MARKER_RE = /^\s*(?:[-*•]\s*)?(?:\*\*\s*)?(?:@@?(\d+)(?:[.、:：)\]]|\s|$)|\[@\s*(\d+)\s*\]|\[#\s*(\d+)\s*#?\]|\[\s*(\d+)\s*\]|【\s*(\d+)\s*】|(\d+)\s*[.、)]\s*)\s*(?:\*\*\s*)?(.*)$/;
 
 function parseMarked(reply, count) {
   const out = new Array(count).fill("");
@@ -1451,9 +1483,9 @@ function ensureEdgeUaRule() {
 
 // Edge 协议本身在 edge-tts.js 里（content.js 共用）；这里只补「后台侧」的两件事：
 // 装 UA 规则、本地算 Sec-MS-GEC。
-// 协议层拿不到 settings，错误文案的语言由最近一次 edgeTTS 调用带进来。
-let edgeMsgLang = "zh";
-const edgeMsg = (zh, vars) => ltText(edgeMsgLang, zh, vars);
+// 协议层拿不到 settings，错误文案的语言由每次调用经 speak 的 msgFn 带入，
+// 避免并发 edgeTts 不同界面语言时互相踩。
+const edgeMsg = (zh, vars, L) => ltText(L || "zh", zh, vars);
 
 const edgeClient = LT_EDGE.createClient({
   url: async () => {
@@ -1467,11 +1499,11 @@ const edgeClient = LT_EDGE.createClient({
 
 async function edgeTTS(text, voice, lang, settings) {
   const s = settings || (await getSettings());
-  edgeMsgLang = pLang(s);
+  const L = pLang(s);
   const t = String(text || "").trim();
-  if (!t) throw new Error(edgeMsg("没有要朗读的文本"));
+  if (!t) throw new Error(edgeMsg("没有要朗读的文本", null, L));
   // 2000 字符上限由 edge-tts.js speak() 统一执行
-  const bytes = await edgeClient.speak(t, voice, lang);
+  const bytes = await edgeClient.speak(t, voice, lang, (zh) => ltText(L, zh));
   return { b64: bytesToBase64(bytes), type: "audio/mpeg", bytes: bytes.length };
 }
 
@@ -1502,11 +1534,6 @@ function speechError(status, buf, L) {
   return head + (msg || "接口没有返回音频") + statusHint(status, L);
 }
 
-// 语言标签 → 设置页存的「翻译支持语言」key（zh-TW 与 zh 分开存）
-function speechLangKey(lang) {
-  return ltSpeechKeyOf(lang);
-}
-
 async function speechTTS(text, lang, settings) {
   const s = await resolveSettings(settings);
   const L = pLang(s);
@@ -1518,7 +1545,7 @@ async function speechTTS(text, lang, settings) {
   if (!ep) throw new Error(ltText(L, "请先在设置页填写接口地址或发音接口地址"));
   const url = apiUrls(ep).speech;
   const langTag = String(lang || "").trim();
-  const base = speechLangKey(langTag);
+  const base = ltSpeechKeyOf(langTag);
   // 非英文语言绝不能回退到默认英文音色，否则自动检测成日文后仍会用英文音色朗读。
   const voice = ltApiVoiceFor(s, langTag);
   if (!voice) {
@@ -1763,11 +1790,13 @@ function modelTypeOf(entry) {
   if (OTHER_HINT_RE.test(hint)) return { id, type: MODEL_OTHER };
   if (CHAT_HINT_RE.test(hint)) return { id, type: MODEL_CHAT };
   if (OTHER_HINT_RE.test(id)) return { id, type: MODEL_OTHER };
-  if (TTS_ENGINE_ID_RE.test(id) || SPEECH_ID_RE.test(id)) return { id, type: MODEL_SPEECH };
-  // 没有显式提示也不是已知引擎名时，带 context_length / reasoning 字段的是 LLM。
+  if (TTS_ENGINE_ID_RE.test(id)) return { id, type: MODEL_SPEECH };
+  // 带 context_length / reasoning 字段的是 LLM：先于 id 兜底判定，
+  // 否则 speech-balance-7b 这类以 speech 开头的对话模型会被误归发音。
   if (m.context_length != null || m.contextLength != null || m.reasoning != null) {
     return { id, type: MODEL_CHAT };
   }
+  if (SPEECH_ID_RE.test(id)) return { id, type: MODEL_SPEECH };
   return { id, type: MODEL_CHAT };
 }
 
@@ -1802,7 +1831,7 @@ async function listModels(settings, purpose) {
   if (looksLikeHtml(raw)) {
     throw new Error(ltText(L, "接口返回的是网页而不是 JSON，可能被登录页或代理拦截。请检查接口地址、鉴权配置与服务端日志"));
   }
-  if (!res || !res.ok) {
+  if (!res.ok) {
     throw new Error("HTTP " + res.status + " —— " + redactSecrets(url) + statusHint(res.status, L));
   }
   let data;
@@ -2422,7 +2451,8 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
     let reply = r.text || "";
     let truncated = !!r.truncated;
 
-    const needsRetry = () => !reply.trim() || reply.trim().length < 20 || !sectionsOk(reply, word) || replyLooping(reply);
+    // 词卡合法回复可能短于 20 字符，长度重试只对句子生效
+    const needsRetry = () => !reply.trim() || (!word && reply.trim().length < 20) || !sectionsOk(reply, word) || replyLooping(reply);
     if (!truncated && !looping && needsRetry()) {
       signalRetry();
       r = await call(explainCompactPrompt(t, pTarget, clipped.clipped, pSrc, L, true), mt, true);
@@ -2513,7 +2543,7 @@ function cardRetryPrompt(w, target, sourceLang, L) {
 
 const quickInflight = new Map();
 
-async function quickAnswer(text, lang, settings, onDelta, sourceLang) {
+async function quickAnswer(text, lang, settings, onDelta, sourceLang, signal) {
   const s = settings || (await getSettings());
   const L = pLang(s);
   const src = sourceName(sourceLang || s.sourceLang);
@@ -2555,14 +2585,14 @@ async function quickAnswer(text, lang, settings, onDelta, sourceLang) {
 
   const run = (async () => {
     let r = await callModelMeta(cardPromptFor(w, pTarget, pSrc, L), s, {
-      system: sys, maxTokens: 400, timeoutMs: 20000, onDelta: push, noThink: true
+      system: sys, maxTokens: 400, timeoutMs: 20000, onDelta: push, noThink: true, signal
     });
     let clean = sanitizeQuick(r.text, target);
     let truncated = !!r.truncated;
 
     if (!clean || clean.trim().length < 2 || truncated) {
       const r2 = await callModelMeta(cardRetryPrompt(w, pTarget, pSrc, L), s, {
-        system: sys, maxTokens: 320, timeoutMs: 15000, onDelta: push, noThink: true
+        system: sys, maxTokens: 320, timeoutMs: 15000, onDelta: push, noThink: true, signal
       });
       clean = sanitizeQuick(r2.text, target);
       truncated = !!r2.truncated;
@@ -2578,8 +2608,8 @@ async function quickAnswer(text, lang, settings, onDelta, sourceLang) {
   return run;
 }
 
-async function quickLook(text, lang, settings, onDelta, sourceLang) {
-  return quickAnswer(text, lang, settings, onDelta || null, sourceLang);
+async function quickLook(text, lang, settings, onDelta, sourceLang, signal) {
+  return quickAnswer(text, lang, settings, onDelta || null, sourceLang, signal);
 }
 
 function sanitizeQuick(reply, target) {
@@ -2650,7 +2680,7 @@ function sanitizeQuick(reply, target) {
 
 async function answerStream(kind, text, lang, s, onDelta, extra) {
   const ex = extra || {};
-  if (kind === "quickLook") return quickAnswer(text, lang, s, onDelta, ex.sourceLang);
+  if (kind === "quickLook") return quickAnswer(text, lang, s, onDelta, ex.sourceLang, ex.signal);
   if (kind === "ask") return askAnswer(ex.original, ex.lastReply, text, lang, s, ex.history, onDelta, ex.signal);
   if (kind === "chat") return chatAnswer(text, lang, s, ex.history, ex.page, ex.style, onDelta, ex.sourceLang, ex.signal);
   return explainAnswer(text, lang, s, onDelta, ex.sourceLang, ex.signal);
@@ -3004,21 +3034,31 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   chrome.tabs.get(tabId).then((t) => { if (t && t.active) refreshPageMenu(tabId); }).catch(() => {});
 });
 
-async function buildContextMenus() {
-  try {
-    const s = await getSettings();
-    menuLang = pLang(s);
-  } catch (e) {  }
+// 并发调用（onInstalled + onStartup + uiLang 变更）会交错 removeAll/create 产生重复菜单；
+// 合并构建中的调用，结束后补跑一次拿最新设置；菜单操作由 Chrome 按调用顺序排队，最终状态收敛。
+let menusBuilding = null;
+let menusPending = false;
+function buildContextMenus() {
+  if (menusBuilding) { menusPending = true; return; }
+  menusBuilding = (async () => {
+    try {
+      const s = await getSettings();
+      menuLang = pLang(s);
+    } catch (e) {  }
 
-  chrome.contextMenus.removeAll(() => {
-    const ignoreLastError = () => { void chrome.runtime.lastError; };
-    chrome.contextMenus.create({ id: "lt-explain", title: menuText("用本地模型解析这段"), contexts: ["selection"] }, ignoreLastError);
-    chrome.contextMenus.create({ id: "lt-translate", title: menuText("翻译选中内容"), contexts: ["selection"] }, ignoreLastError);
+    chrome.contextMenus.removeAll(() => {
+      const ignoreLastError = () => { void chrome.runtime.lastError; };
+      chrome.contextMenus.create({ id: "lt-explain", title: menuText("用本地模型解析这段"), contexts: ["selection"] }, ignoreLastError);
+      chrome.contextMenus.create({ id: "lt-translate", title: menuText("翻译选中内容"), contexts: ["selection"] }, ignoreLastError);
 
-    chrome.contextMenus.create({ id: PAGE_MENU_ID, title: menuText("翻译当前页面"), contexts: ["all"] }, () => {
-      void chrome.runtime.lastError;
-      refreshPageMenuForActiveTab();
+      chrome.contextMenus.create({ id: PAGE_MENU_ID, title: menuText("翻译当前页面"), contexts: ["all"] }, () => {
+        void chrome.runtime.lastError;
+        refreshPageMenuForActiveTab();
+      });
     });
+  })().finally(() => {
+    menusBuilding = null;
+    if (menusPending) { menusPending = false; buildContextMenus(); }
   });
 }
 

@@ -51,6 +51,8 @@ function canonicalLang(name, isSource) {
   return (key && LANG_NAME_BY_KEY[key]) || raw;
 }
 
+let bgFailed = false;
+
 async function load() {
   const res = await new Promise((resolve) => {
     try {
@@ -188,8 +190,9 @@ document.getElementById("translate").addEventListener("click", async () => {
 });
 
 document.getElementById("assistant").addEventListener("click", async () => {
-  await tellTab({ type: "openAssistant" });
-  window.close();
+  // 发送失败时不关窗，让用户能看到提示重试
+  const ok = await tellTab({ type: "openAssistant" });
+  if (ok) window.close();
 });
 
 document.getElementById("mode").addEventListener("change", async (e) => {
@@ -258,8 +261,6 @@ document.getElementById("hoverSpeak").addEventListener("click", async () => {
   await popupSettingsChain;
   paintHoverSpeak(on);
 });
-
-let bgFailed = false;
 
 document.getElementById("openOptions").addEventListener("click", (e) => {
   e.preventDefault();

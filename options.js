@@ -577,9 +577,19 @@ async function save() {
   const picked = collect();
   const merged = Object.assign({}, DEFAULTS, cur.settings || {}, picked);
   await chrome.storage.local.set({ settings: merged });
+  // 保存后同步快照：否则 onChanged 触发的 load() 会拿钳制前的旧值再刷一遍表单
+  loadedSnapshot = JSON.stringify(collect());
   if (lastClampedFields.length) {
+    // 提示用界面标签而不是英文字段 id
+    const fieldLabel = (key) => {
+      const input = document.getElementById(key);
+      const field = input && input.closest(".field");
+      const label = field && field.querySelector("label");
+      const text = label ? label.textContent.replace(/\s+/g, " ").trim() : "";
+      return text ? text.slice(0, 24) : key;
+    };
     status(ltT("已保存（{fields} 超出范围，已自动调整为允许值）", {
-      fields: lastClampedFields.join("、")
+      fields: lastClampedFields.map(fieldLabel).join("、")
     }), true);
   } else {
     status(ltT("已保存"));

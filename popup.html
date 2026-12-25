@@ -18,6 +18,17 @@
     --err: #b3261e;
     color-scheme: light;
   }
+  .sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg: #17171c;
@@ -69,15 +80,16 @@
   <h1 data-i18n>本地模型翻译</h1>
 
   <label for="sourceLang" data-i18n>翻译语言</label>
+  <span class="sr-only" id="targetLangLabel" data-i18n>目标语言</span>
   <div class="row lang-row">
     <select id="sourceLang" data-i18n-aria="源语言" aria-label="源语言"></select>
     <button id="swapLang" type="button" class="swap" data-i18n-title="互换源语言和目标语言" title="互换源语言和目标语言">⇄</button>
-    <select id="targetLang" data-i18n-aria="目标语言" aria-label="目标语言"></select>
+    <select id="targetLang" data-i18n-aria="目标语言" aria-label="目标语言" aria-labelledby="targetLangLabel"></select>
   </div>
 
   <div class="row">
-    <button id="translate" class="primary" data-i18n-title="整页一次性译完，进度条点一下可中途停止" title="整页一次性译完，进度条点一下可中途停止"><span data-i18n>翻译本页</span></button>
-    <button id="assistant" data-i18n-title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问" title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问"><span data-i18n>翻译助手</span></button>
+    <button id="translate" type="button" class="primary" data-i18n-title="整页一次性译完，进度条点一下可中途停止" title="整页一次性译完，进度条点一下可中途停止"><span data-i18n>翻译本页</span></button>
+    <button id="assistant" type="button" data-i18n-title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问" title="在当前页面打开翻译助手对话框，可就翻译、语法、用词向模型提问"><span data-i18n>翻译助手</span></button>
   </div>
   <div id="tabHint" class="tab-hint" role="status" aria-live="polite"></div>
   <div class="hint">
@@ -111,7 +123,7 @@
 
   <div class="meta">
     <span data-i18n>模型：</span><b id="model">未设置</b><br />
-    <span data-i18n>接口：</span><span id="endpoint">-</span><br />
+    <span data-i18n>接口：</span><span id="endpoint">未设置</span><br />
     <a href="#" id="openOptions" data-i18n>打开设置</a>
   </div>
 

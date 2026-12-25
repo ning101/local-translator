@@ -650,10 +650,10 @@ function ok(value, msg) {
       eq(ctx.repeatedChunk("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 4, 3), "aaaa");
     });
 
-    await test("speechLangKey / modelTypeOf / voiceEntriesOf", () => {
-      eq(ctx.speechLangKey("zh-HK"), "zh-TW");
-      eq(ctx.speechLangKey("en-GB"), "en");
-      eq(ctx.speechLangKey("ja-JP"), "ja");
+    await test("ltSpeechKeyOf / modelTypeOf / voiceEntriesOf", () => {
+      eq(ctx.ltSpeechKeyOf("zh-HK"), "zh-TW");
+      eq(ctx.ltSpeechKeyOf("en-GB"), "en");
+      eq(ctx.ltSpeechKeyOf("ja-JP"), "ja");
       eq(ctx.modelTypeOf("tts-1").type, "speech");
       eq(ctx.modelTypeOf("gpt-4o").type, "chat");
       eq(ctx.modelTypeOf("text-embedding-3-small").type, "other");
@@ -664,6 +664,9 @@ function ok(value, msg) {
       // 带 context_length / reasoning 字段的按 LLM 判定
       eq(ctx.modelTypeOf({ id: "llama-3.1-8b", context_length: 131072 }).type, "chat");
       eq(ctx.modelTypeOf({ id: "mymodel", reasoning: true }).type, "chat");
+      // 以 speech 开头但带 LLM 提示字段的对话模型不得误归发音
+      eq(ctx.modelTypeOf({ id: "speech-balance-7b", context_length: 8192 }).type, "chat");
+      eq(ctx.modelTypeOf("speech-balance-7b").type, "speech");
       eq(ctx.voiceEntriesOf({ voices: [{ id: "a", lang: "en-US" }, { id: "a" }, "b"] }),
         [{ id: "a", lang: "en-US" }, { id: "b", lang: "" }]);
       eq(ctx.voiceEntriesOf({ voices: { x: "zh-CN" } }), [{ id: "x", lang: "zh-CN" }]);
@@ -701,6 +704,23 @@ function ok(value, msg) {
         eq(res.results, ["你好", "世界"]);
         ok(seen.length >= 2, "流式增量应至少回传两次");
         ok(seen.some((x) => x[1].indexOf("你好") >= 0), "流式增量应包含第一行译文");
+      });
+    });
+
+    await test("SSE 多行 data: 聚合为单一事件", async () => {
+      await withServer((req, res) => {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        // 同一事件拆成两行 data:，按规范用换行拼接后才是合法 JSON
+        res.write("data: {\"choices\": [{\"delta\": {\"content\": \"A\"\n");
+        res.write("data: }}]}\n\n");
+        res.write("data: [DONE]\n\n");
+        res.end();
+      }, async (port) => {
+        const out = await ctx.postStreamJSON(
+          "http://127.0.0.1:" + port + "/v1/chat/completions",
+          { model: "m", messages: [] }, new AbortController(), "", null
+        );
+        eq(out.raw, "A");
       });
     });
 

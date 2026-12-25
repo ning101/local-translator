@@ -34,7 +34,7 @@ for f in i18n.js edge-tts.js background.js content.js options.js popup.js; do no
 node tests/self-check.js
 ```
 
-`tests/self-check.js` 是零依赖自检：在 `vm` 里加载各脚本并断言纯逻辑（i18n 中英对照、apiUrls、缓存 TTL、`parseMarked`/`repairPh`、`usable`/`slimPlan`、`stripThinkLive`、`ltLangDir`、Edge 协议、内容脚本接线）以及一条 mock 模型服务的端到端翻译与兼容重试。新增/修改纯逻辑或协议后必须让它保持全绿。**`popup.js` 没有自动化测试**（依赖 DOM 与 chrome API，未纳入自检加载器），改动弹窗逻辑需手动验证；浏览器行为（设置页「测试连接」、面板交互、发音）同样需手动验证。
+`tests/self-check.js` 是零依赖自检：在 `vm` 里加载各脚本并断言纯逻辑（i18n 中英对照、apiUrls、缓存 TTL、`parseMarked`/`repairPh`、`usable`/`slimPlan`、`stripThinkLive`、`ltLangDir`、Edge 协议、内容脚本接线、popup 纯逻辑与设置写入）以及一条 mock 模型服务的端到端翻译与兼容重试。新增/修改纯逻辑或协议后必须让它保持全绿。`popup.js` 的 DOM 交互（点击关窗、语言下拉联动）未纳入自检，改动需手动验证；浏览器行为（设置页「测试连接」、面板交互、发音）同样需手动验证。
 
 打包：
 

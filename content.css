@@ -892,12 +892,12 @@
   font-weight: 500;
 }
 
-.lt-md-table tbody td:nth-child(2) {
+.lt-md-table tbody td.lt-src {
   color: #1b4fbe;
   cursor: pointer;
 }
 
-.lt-md-table tbody td:nth-child(2):hover {
+.lt-md-table tbody td.lt-src:hover {
   background: #f2f6ff;
   text-decoration: underline;
 }
@@ -1775,11 +1775,15 @@
   .lt-chat,
   .lt-mini,
   .lt-selbtn,
-  .lt-pl-dot {
+  .lt-pl-dot,
+  .lt-loading .lt-dot,
+  .lt-pron-btn.is-busy,
+  .lt-mini-pron-btn.is-busy,
+  .lt-hoverdot {
     animation: none !important;
     transition: none !important;
   }
-  /* is-closing 目前仅 .lt-mini 会添加（见 content.js hideMini/closeMini） */
+  /* is-closing 目前仅 .lt-mini 会添加（见 content.js hideMini） */
   .lt-mini.is-closing {
     opacity: 0;
   }

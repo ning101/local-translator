@@ -4,8 +4,6 @@
 // 该文件同时被 service worker（importScripts）、content script（manifest 注入）
 // 和设置页 / 弹窗（<script>）加载，必须保持经典脚本、无 ES module 语法。
 
-var LT_UI_LANGS = ["auto", "zh", "en"];
-
 // 语言目录里的中文规范名 → 英文显示名（存储值仍是中文，只影响显示与 prompt）
 var LT_LABELS_EN = {
   "中文": "Chinese",
@@ -49,6 +47,7 @@ var LT_LABELS_EN = {
 
 // 语言短名（悬停卡 / 发音按钮只有一两个字符宽）
 var LT_SHORT_EN = {
+  "自动检测": "Auto",
   "中文": "ZH",
   "繁体中文": "ZH-T",
   "英文": "EN",

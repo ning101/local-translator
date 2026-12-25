@@ -214,9 +214,11 @@ var LT_EDGE = (function () {
     }
 
     // 合成一段文本，返回 MP3 字节（调用方自己决定转 base64 还是 Blob URL）
-    async function speak(text, voice, lang) {
+    // msgFn：本次调用的错误文案函数（并发调用界面语言不同以免互相踩），缺省用客户端注入的 msg
+    async function speak(text, voice, lang, msgFn) {
+      var useMsg = typeof msgFn === "function" ? msgFn : msg;
       var t = String(text || "").trim().slice(0, 2000);
-      if (!t) throw new Error(msg("没有要朗读的文本"));
+      if (!t) throw new Error(useMsg("没有要朗读的文本"));
       var sock = await connect();
       var id = randomId();
       var chunks = [];
@@ -225,7 +227,7 @@ var LT_EDGE = (function () {
           pending.delete(id);
           // 超时后连接已不可信，关闭以免半死连接被下次 speak 复用
           try { sock.close(); } catch (e) {  }
-          reject(new Error(msg("Edge 合成超时")));
+          reject(new Error(useMsg("Edge 合成超时")));
         }, SPEAK_TIMEOUT);
         pending.set(id, {
           chunks: chunks,
@@ -248,8 +250,8 @@ var LT_EDGE = (function () {
       var bytes = new Uint8Array(total);
       var at = 0;
       for (var j = 0; j < chunks.length; j++) { bytes.set(chunks[j], at); at += chunks[j].length; }
-      if (!bytes.length) throw new Error(msg("Edge 返回了空音频"));
-      if (!isAudioHeader(bytes)) throw new Error(msg("Edge 返回的不是音频"));
+      if (!bytes.length) throw new Error(useMsg("Edge 返回了空音频"));
+      if (!isAudioHeader(bytes)) throw new Error(useMsg("Edge 返回的不是音频"));
       return bytes;
     }
 

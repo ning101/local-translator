@@ -35,7 +35,11 @@
 
   // 面板几何等状态写 chrome.storage.local：写入失败不抛，避免拖垮交互
   function safeStorageSet(obj) {
-    try { chrome.storage.local.set(obj); } catch (e) {  }
+    try {
+      const p = chrome.storage.local.set(obj);
+      // 配额/磁盘满时返回的 promise 被拒绝也要吞掉，避免 unhandledrejection
+      if (p && typeof p.catch === "function") p.catch(() => { });
+    } catch (e) {  }
   }
 
   let running = false;
@@ -640,7 +644,8 @@
     const body = safe.replace(/〔\s*(\/?)\s*(\d+)\s*〕|〘\s*(\d+)\s*〙/g, (m, slash, pairId, atomId) => {
       if (atomId) {
         const a = map[atomId];
-        return (a && a.atom) || "";
+        // 未知原子编号与成对占位符口径一致：保留字面量，不静默吞掉
+        return (a && a.atom) || m;
       }
       const item = map[pairId];
       // 未知编号：保留字面量（已转义），不再吞掉内容。
@@ -667,10 +672,11 @@
 
   function visibleRect(el) {
     if (typeof el.checkVisibility === "function") {
-      if (!el.checkVisibility({ visibilityProperty: true })) return null;
+      if (!el.checkVisibility({ visibilityProperty: true, opacityProperty: true, contentVisibilityAuto: true })) return null;
     } else {
       const st = getComputedStyle(el);
       if (st.display === "none" || st.visibility === "hidden") return null;
+      if (st.opacity === "0" || st.contentVisibility === "hidden") return null;
     }
     const r = el.getBoundingClientRect();
     return (r.width === 0 && r.height === 0) ? null : r;
@@ -748,7 +754,7 @@
       const t = el.textContent;
       if (!matchesSourceLang(t)) continue;
 
-      if (el.closest("pre,code,textarea,[contenteditable='true']")) continue;
+      if (el.closest("pre,code,textarea,[contenteditable]:not([contenteditable='false'])")) continue;
       if (el.querySelector(BLOCK_SEL) && inlineTextLen(el) < minLen) continue;
 
       const r = visibleRect(el);
@@ -796,7 +802,7 @@
       if (!matchesSourceLang(t)) continue;
 
       if (el.closest(OWN_UI_SEL)) continue;
-      if (el.closest("pre,code,textarea,[contenteditable='true']")) continue;
+      if (el.closest("pre,code,textarea,[contenteditable]:not([contenteditable='false'])")) continue;
 
       const r = visibleRect(el);
       if (!r) continue;
@@ -1114,6 +1120,8 @@
       };
 
       const configuredConc = Math.max(0, Math.min(6, Math.round(Number(cfg.concurrency) || 0)));
+      // 每次新翻译重新探测并发：一次探测失败不应把整个标签页锁死在单并发
+      detectedParallel = 0;
       let effectiveConc = configuredConc > 0 ? configuredConc : (detectedParallel || 1);
       let probing = false;
       let cursor = 0;
@@ -1239,6 +1247,7 @@
           } else {
             let activeStreams = 0;
             let overlapSeen = false;
+            let finished = 0;
             const probeHooks = {
               onNetStream: () => {
                 activeStreams += 1;
@@ -1253,7 +1262,9 @@
               },
               onFinish: (wasNet) => {
                 if (wasNet) activeStreams = Math.max(0, activeStreams - 1);
-                if (!overlapSeen && wasNet && !detectedParallel) {
+                finished += 1;
+                // 两批都结束仍没见到重叠才锁单并发；batchA 先结束、batchB 还没起流时不能提前下结论
+                if (!overlapSeen && wasNet && finished >= 2 && !detectedParallel) {
                   detectedParallel = 1;
                   effectiveConc = 1;
                 }
@@ -2296,9 +2307,17 @@
       if (hdr) {
         out += "<thead><tr>" + hdr.map((c) => "<th>" + inline(c) + "</th>").join("") + "</tr></thead>";
       }
+      // 源列与点击处理同一套判定（表头名匹配），渲染时打标，CSS 不再写死列号
+      const srcDef = langDefOf(cfg.sourceLang);
+      const srcName = srcDef ? srcDef.name : "";
+      const srcIdx = hdr ? hdr.findIndex((h) => {
+        const t = String(h || "").trim();
+        return (srcName && t.includes(srcName)) || /原文|original|source/i.test(t);
+      }) : -1;
       out += "<tbody>";
       for (let i = headerIdx + 1; i < rows.length; i++) {
-        out += "<tr>" + cells[i].map((c) => "<td>" + inline(c) + "</td>").join("") + "</tr>";
+        out += "<tr>" + cells[i].map((c, ci) =>
+          "<td" + (ci === srcIdx ? ' class="lt-src"' : "") + ">" + inline(c) + "</td>").join("") + "</tr>";
       }
       out += "</tbody></table>";
       return out;
@@ -2354,7 +2373,8 @@
         html.push(`<li>${inline(isOl ? ol[3] : ul[2])}</li>`);
       } else if (line.trim() !== "") {
         closeAll();
-        const plain = line.replace(/^\s{0,3}&gt;\s?/, "");
+        // 模型可能输出实体 &gt; 或原始 > 作为引用前缀，两者都要剥掉
+        const plain = line.replace(/^\s{0,3}(?:&gt;|>)\s?/, "");
         html.push(`<div class="lt-md-p">${inline(plain)}</div>`);
       }
     }
@@ -2477,7 +2497,7 @@
 
   let audioEl = null;
   let speakSeq = 0;
-  // 单次朗读的字符上限：解析面板的长句只读前这么多，超出时提示一次
+  // 单次朗读的字符上限：解析面板的长句只读前这么多，每次超出时都提示
   const SPEAK_MAX = 500;
   let localUtter = null;
   let curPlayer = null;
@@ -2556,9 +2576,9 @@
       if (p && p.then) {
         p.then(() => done(null)).catch((err) => {
           const name = (err && err.name) || "";
-          // 只有自动播放策略拦下来的才提示「再点一次」；加载失败统一按取不到音频处理，
-          // 让上层能据此切到 Web Audio 再试一次
-          const msg = name === "NotAllowedError" || name === "AbortError" ? "blocked"
+          // 只有自动播放策略拦下来的才提示「再点一次」；加载失败与换 src 中断
+          // 统一按取不到音频处理，让上层能据此切到 Web Audio 再试一次
+          const msg = name === "NotAllowedError" ? "blocked"
             : (name === "NotSupportedError" ? "net" : ((err && err.message) || "net"));
           done(new Error(msg));
         });
@@ -2711,6 +2731,7 @@
         return true;
       } catch (e) {
         setStatus(ltT("发音失败：{err}", { err: e.message || e }));
+        setPlayIcon(false);
         return false;
       }
     };
@@ -2897,6 +2918,8 @@
       pause() {
         if (!playing) {
           if (node) { offset = position(); stopNode(); stopTick(); }
+          // 加载途中点暂停：图标可能还停在播放态，补一次 pause 事件
+          emit("pause");
           return;
         }
         offset = position();
@@ -2971,8 +2994,9 @@
 
   function rememberAudio(key, clip) {
     ttsCache.set(key, clip);
-    // bytes 只给 CSP 拦 blob 时的 Web Audio 回退用；不拦就不必多存一份。
-    if (blobMediaBlocked && clip.bytes) bytesByUrl.set(clip.url, clip.bytes);
+    // bytes 无条件存一份：CSP 拦截标志可能在 clip 建好之后才翻转，
+    // 只按当时标志存会让第一个被拦的 clip 回退时取不到音频。
+    if (clip.bytes) bytesByUrl.set(clip.url, clip.bytes);
     if (ttsCache.size > TTS_CACHE_MAX) {
       const oldest = ttsCache.keys().next().value;
       const dead = ttsCache.get(oldest);
@@ -3109,6 +3133,11 @@
     const job = prefetchQueue.shift();
     if (!job) return;
     prefetchQueued.delete(job.qkey);
+    // 排队期间音色来源被切走时丢弃任务，不再发旧的 api TTS 请求
+    if (curVoiceId() !== "api" || !apiReady()) {
+      if (prefetchQueue.length) armPrefetch();
+      return;
+    }
     // 一次只发一个 TTS 请求；完成后再调度下一个，避免和翻译争抢带宽。
     apiAudioUrl(job.text, job.tag).catch(() => {  }).then(() => {
       if (prefetchQueue.length) armPrefetch();
@@ -3177,6 +3206,7 @@
     const pct = (Math.min(1, Math.max(0, ratio)) * 100).toFixed(2) + "%";
     curPlayer.fill.style.width = pct;
     curPlayer.dot.style.left = pct;
+    if (curPlayer.bar) curPlayer.bar.setAttribute("aria-valuenow", String(Math.round(Math.min(1, Math.max(0, ratio)) * 100)));
   }
 
   function syncPlayerUI() {
@@ -3215,7 +3245,7 @@
       wrap.className = "lt-player";
       wrap.innerHTML =
         '<button class="lt-pl-play" type="button" title="' + ltT("播放") + '">▶</button>' +
-        '<div class="lt-pl-bar" role="slider" aria-label="' + ltT("播放进度") + '">' +
+        '<div class="lt-pl-bar" role="slider" aria-label="' + ltT("播放进度") + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">' +
           '<div class="lt-pl-fill"></div><div class="lt-pl-dot"></div>' +
         '</div>' +
         '<span class="lt-pl-time">0:00 / 0:00</span>' +
@@ -3340,7 +3370,9 @@
 
   function cycleRate() {
     const i = RATES.findIndex((r) => Math.abs(r - ttsRate()) < 0.001);
-    const next = RATES[(i + 1) % RATES.length];
+    // 存储里可能有超出 RATES 的旧值（如 2），先归位再循环
+    const next = i >= 0 ? RATES[(i + 1) % RATES.length]
+      : (RATES.find((r) => r > ttsRate()) || RATES[0]);
     cfg.ttsRate = next;
     if (!isLocalVoice() && playerAudio) {
       try { playerAudio.playbackRate = next; } catch (e) {  }
@@ -3954,7 +3986,7 @@
     }
 
     if (inPanel && host.closest(".lt-ask,.lt-explain-head")) { hideSelBtn(); return; }
-    if (host && host.closest && host.closest("input,textarea,[contenteditable='true']")) {
+    if (host && host.closest && host.closest("input,textarea,[contenteditable]:not([contenteditable='false'])")) {
       hideSelBtn();
       return;
     }
@@ -4389,8 +4421,10 @@
       clearTimeout(miniHideTimer);
       clearTimeout(miniCloseTimer);
       clearTimeout(miniFadeTimer);
+      clearTimeout(miniExpire);
       miniCloseTimer = null;
       miniFadeTimer = null;
+      miniExpire = null;
       if (miniEl) miniEl.classList.remove("is-closing");
       hoverTimer = null;
       hoverWord = "";
@@ -4412,7 +4446,7 @@
 
     if (t && t.closest) {
       if (t.closest(".lt-selbtn,.lt-pill,.lt-tr,.lt-hoverdot,.lt-chat")) { cancelHover(); return; }
-      if (t.closest("input,textarea,select,option,button,[contenteditable='true']")) {
+      if (t.closest("input,textarea,select,option,button,[contenteditable]:not([contenteditable='false'])")) {
         cancelHover();
         if (miniEl) scheduleHideMini(300);
         return;

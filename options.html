@@ -202,7 +202,7 @@
     <p class="sub" data-i18n>控制整页翻译的语言方向、分批与输出预算。</p>
 
     <div class="field">
-      <label><span data-i18n>翻译语言</span> <span data-i18n>默认英译中，可点「⇄」快速互换，源语言支持自动检测</span></label>
+      <label for="sourceLang"><span data-i18n>翻译语言</span> <span data-i18n>默认英译中，可点「⇄」快速互换，源语言支持自动检测</span></label>
       <div class="row" style="align-items:center">
         <select id="sourceLang" data-i18n-aria="源语言" aria-label="源语言"></select>
         <button id="swapLang" type="button" class="fit" data-i18n-title="互换源语言和目标语言" title="互换源语言和目标语言" style="padding:8px 12px">⇄</button>
@@ -223,6 +223,7 @@
           <option value="2">2</option>
           <option value="3">3</option>
           <option value="4" data-i18n>4（高并发接口）</option>
+          <option value="5">5</option>
           <option value="6">6</option>
         </select>
       </div>
@@ -273,7 +274,7 @@
     </div>
 
     <div class="grid">
-      <div class="field" id="voiceUSField">
+      <div class="field">
         <label for="voiceUS"><span id="usLabel" data-i18n>美音</span> <span id="usHint" data-i18n>默认</span></label>
         <select id="voiceUS"></select>
         <input id="voiceUSCustom" data-i18n-ph="输入音色名" placeholder="输入音色名" autocomplete="off" spellcheck="false" hidden />
