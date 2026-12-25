@@ -71,8 +71,8 @@ CI（`.github/workflows/ci.yml`）在 push/PR 时跑上述语法检查与自检�
 - 其余 `chrome.storage.local` 键是面板几何与助手状态：`panelPos/panelSize/chatPos/chatSize/chatStyle/chatInputHeight`，以及音色/模型列表缓存 `voiceCache`/`modelListCache`。
 - `apiUrls()` 接受裸主机（追加 `/v1/chat/completions`）、`/v1`、`/api/v3`、`/v1beta/openai` 等根路径，或完整 `/chat/completions` URL；鉴权头自动补 `Bearer ` 并去除用户重复输入的前缀。
 - `listModels()` 按 OpenAI 官方 Model 对象解析：优先读兼容服务附带的 `type/model_type/category` 提示，否则按 ID 约定兜底，返回 `models`（对话）、`speechModels`（发音）、`all`；`realtime`/`image`/`embedding` 等归为 `other`，不混入对话下拉。
-- 请求层解析 SSE `data:`/`[DONE]`、字符串或数组的 delta 内容、`reasoning_content`、`finish_reason` 和 `usage`；收到 `[DONE]` 立即收敛并 `reader.cancel()`，不空等超时。兼容重试依据 `slimPlan()` 只识别「参数名 + 不兼容措辞」，不会把 Invalid API key / model 误判为参数问题；最多三次。429/5xx 另做有限退避重试。
-- 批量翻译使用 `〔n〕`/`〘n〙` 占位符保住行内标记（`serialize`/`restore` 在内容脚本，`repairPh/phIntact` 在后台），按编号解析模型输出，对失败分组二分重试并有**全局请求预算**防止系统性失败引发请求风暴。缓存键前缀 `tr7/exp28/qk12` 是**手动版本号**：提示词/键字段变化时须递增并同步 `CACHE_VER`（键含 endpoint、model、语言、规则、pageTitle）。
+- 请求层解析 SSE `data:`/`[DONE]`、字符串或数组的 delta 内容、`reasoning_content`、`finish_reason` 和 `usage`；收到 `[DONE]` 立即收敛并 `reader.cancel()`，不空等超时。兼容重试依据 `slimPlan()` 只识别「参数名 + 不兼容措辞」，不会把 Invalid API key / model 误判为参数问题；最多三次；另识别 HTTP 500 中的 `Jinja Exception` / `raise_exception`（llama.cpp 把 chat template 拒绝包装成 500），按拒绝内容给出 `noSystem`/`noReasoning` 方案直接重试。429/其余 5xx 做有限退避重试。翻译助手 `chatRequest()` 只发一条 system 消息（页面上下文并入其中），避免触发 Qwen 系模板「system 唯一且位于首位」的校验。
+- 批量翻译使用 `〔n〕`/`〘n〙` 占位符保住行内标记（`serialize`/`restore` 在内容脚本，`repairPh/phIntact` 在后台），按编号解析模型输出，对失败分组二分重试并有**全局请求预算**防止系统性失败引发请求风暴。缓存键前缀 `tr7/exp29/qk12` 是**手动版本号**：提示词/键字段变化时须递增并同步 `CACHE_VER`（键含 endpoint、model、语言、规则、pageTitle）。
 
 ## 缓存
 
@@ -110,5 +110,5 @@ CI（`.github/workflows/ci.yml`）在 push/PR 时跑上述语法检查与自检�
 - 修改占位符协议、提示词编号格式或 `parseMarked()` 时需同步 `serialize()`/`restore()` 与后台的 `repairPh()/phIntact()`。
 - 新增设置字段要同步 `LT_DEFAULTS` 与 `background.js`/`options.js`/`popup.js`/`content.js` 的默认值片段；修改消息类型要同步流式、降级和 `onMessage` 三处分发。
 - `i18n.js`、`edge-tts.js` 是经典脚本（无 `import`/`export`），被 service worker（`importScripts`）、内容脚本（manifest 注入）、设置页/弹窗（`<script>`）多处加载；新增共用脚本要登记 `manifest.json` 的 `content_scripts.js`、`background.js` 的 `importScripts`、`options.html` 与 `popup.html` 的 `<script>`（均排在业务脚本前）、`tools/pack-edge.sh` 的 `FILES`、`tests/self-check.js` 的加载器。少登记一处会在真实页面抛 `XXX is not defined`，而自检可能仍全绿。
-- 更换模型/接口后缓存键里的 endpoint/model 会变化自动失效；改提示词模板必须手动递增 `tr7/exp28/qk12` 与 `CACHE_VER`。
+- 更换模型/接口后缓存键里的 endpoint/model 会变化自动失效；改提示词模板必须手动递增 `tr7/exp29/qk12` 与 `CACHE_VER`。
 - 选项页「测试连接」用当前表单值发一条 `{type:"translate"}` 消息，不会写存储；「拉取列表」会保存模型选择。

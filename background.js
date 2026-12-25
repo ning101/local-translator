@@ -386,10 +386,10 @@ async function cacheClear() {
   await withKv("readwrite", (store) => { store.clear(); store.put(CACHE_VER, "__ver__"); });
 }
 
-// 缓存算法 / 前缀版本：tr7 / exp28 / qk12 是外部契约（键前缀与缓存版本），改动须
+// 缓存算法 / 前缀版本：tr7 / exp29 / qk12 是外部契约（键前缀与缓存版本），改动须
 // 同步递增本值，否则旧缓存残留；bump 任一缓存前缀时同步修改，
 // 下次运行时清掉旧版本残留；存储结构变了也要 bump（v1 的条目在开库时已丢弃）。
-const CACHE_VER = "tr7|exp28|qk12";
+const CACHE_VER = "tr7|exp29|qk12";
 let cacheVerPromise = null;
 function ensureCacheVersion() {
   if (!cacheVerPromise) {
@@ -671,8 +671,18 @@ function compatSet(key, plan) {
 }
 
 function slimPlan(res, prevPlan) {
-  if (!res || !res.res || (res.res.status !== 400 && res.res.status !== 422)) return null;
+  if (!res || !res.res) return null;
   const raw = String(res.raw || "");
+  // llama.cpp / llama-server 把 chat template 的 raise_exception 包装成 HTTP 500 server_error；
+  // 这是确定性的模板拒绝而非瞬时故障，退避重试无益，按拒绝内容直接给出兼容方案。
+  if (res.res.status === 500 && /jinja\s+exception|while\s+executing\s+callExpression|raise\\?_exception/i.test(raw)) {
+    const plan = Object.assign({}, prevPlan || {});
+    if (/system\s+message\s+must\s+be\s+at\s+the\s+beginning|only\s+one\s+system|multiple\s+system/i.test(raw)) plan.noSystem = true;
+    else if (/reasoning[_\s]effort/i.test(raw)) plan.noReasoning = true;
+    else return null;
+    return plan;
+  }
+  if (res.res.status !== 400 && res.res.status !== 422) return null;
   // 「Invalid model name / Invalid API key」这类配置错误不含参数不兼容含义，
   // 若被误判为 noReasoning 会徒劳重试并缓存一份错误的兼容方案。
   if (/(?:invalid|unknown|incorrect|not\s+found)\s+(?:model|api\s*key|token|authorization)|(?:model|api\s*key)[^"]{0,40}?(?:invalid|not\s+found|unknown|does\s+not\s+exist|is\s+not\s+supported)/i.test(raw)) return null;
@@ -796,7 +806,8 @@ async function callOnce(urls, userText, s, opt) {
       const extra = looksLikeHtml(r1.raw)
         ? ltText(L, "（拿到的是 HTML 网页而非 JSON：前面挡着登录/拦截页，Bearer 头过不去）")
         : "";
-      throw new Error("HTTP " + r1.res.status + statusHint(r1.res.status, L) + extra + " " + redactSecrets((r1.raw || "").slice(0, 140)));
+      // 留足长度露出服务端真正的 Error 行（如 Jinja Exception 的异常原因），仍做密钥脱敏
+      throw new Error("HTTP " + r1.res.status + statusHint(r1.res.status, L) + extra + " " + redactSecrets((r1.raw || "").slice(0, 400)));
     }
 
     const rawOut = pickRaw(r1);
@@ -2269,11 +2280,11 @@ function explainPromptFor(t, target, clipped, sourceLang, L) {
       "## 结构\n- 主干：the committee（主语）+ postponed（谓语）+ the vote（宾语）；having deliberated for hours 作状语。\n\n"
     : "");
   const restEn = sec ? sec.lines.join("\n") + "\n"
-    : "[Key Expressions] At most 8 fixed phrases, idioms or idiomatic expressions that actually appear in the source (“expression — meaning — when to use”); do not list single common words.\n" +
+    : "[Key Expressions] At most 5 fixed phrases, idioms or idiomatic expressions that actually appear in the source (“expression — meaning — when to use”); do not list single common words.\n" +
       "[Nuances] Only 1–2 of the most easily misunderstood grammar, reference or context points.\n" +
       "[Structure] 1–2 lines on the main clause, clause relations or sentence links.\n";
   const restZh = sec ? sec.lines.join("\n") + "\n"
-    : "【重要表达】最多 8 条原文中真实出现的固定搭配、习语或地道表达（「表达 — 意思 — 场合」），不要罗列单个常见词。\n" +
+    : "【重要表达】最多 5 条原文中真实出现的固定搭配、习语或地道表达（「表达 — 意思 — 场合」），不要罗列单个常见词。\n" +
       "【难点】只讲 1–2 处最易误解的语法、指代或语境难点。\n" +
       "【结构】1–2 行说清主干、从句关系或句间衔接。\n";
   const firstEn = "[Translation] Convey the meaning as naturally as a native " + target + " speaker would, removing all translationese: restructure long sentences in " + target + " word order, split where needed, avoid literal word-for-word rendering and stiff passives; match the original tone; omit nothing and invent nothing.\n";
@@ -2356,7 +2367,7 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   if (!t) return { text: "" };
   const word = isSingleWord(t);
   // 键里必须包含会改变 system 提示词的设置，否则改了规则仍命中旧缓存
-  const ck = await cacheKey("exp28|", [s.endpoint, L, s.model, src, target,
+  const ck = await cacheKey("exp29|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), t]);
   const [hit] = await cacheGetMany([ck]);
   if (hit && String(hit).trim()) {
@@ -2834,13 +2845,13 @@ function chatRequest(question, sourceLang, target, history, page, style, retry, 
   const turns = historyTurns(history, retry, retry ? 300 : 700,
     q.text.length + ctx.text.length, retry ? 5000 : 8000);
 
-  const messages = [{ role: "system", content: chatTargetSystem(sourceLang, target, style, extraRule, L) }];
-  if (ctx.text) {
-    messages.push({
-      role: "system",
-      content: pick("[Current page (context only)]\n", L, "【当前页面（仅作上下文）】\n") + ctx.text
-    });
-  }
+  // 只发一条 system 消息：Qwen 系 chat template 要求 system 唯一且位于首位，
+  // 第二条 system 会触发 Jinja raise_exception('System message must be at the beginning.')。
+  const sys = chatTargetSystem(sourceLang, target, style, extraRule, L) +
+    (ctx.text
+      ? "\n\n" + pick("[Current page (context only)]\n", L, "【当前页面（仅作上下文）】\n") + ctx.text
+      : "");
+  const messages = [{ role: "system", content: sys }];
   for (const t of turns) {
     messages.push({ role: "user", content: t.q });
     if (t.a) messages.push({ role: "assistant", content: t.a });

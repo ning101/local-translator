@@ -577,6 +577,25 @@ function ok(value, msg) {
       ok(sys && sys.noSystem === true);
     });
 
+    await test("slimPlan 识别 500 的 Jinja 模板异常但不误判普通 5xx", () => {
+      const err = (raw, status) => ({ res: { status: status || 500 }, raw });
+      const jinja = err('{"error":{"code":500,"message":"\\n------------\\nWhile executing CallExpression at line 85, column 32 in source:\\n...first %}↵ {{- raise_exception(\'System message must be at the beginnin...\\n ^\\nError: Jinja Exception: System message must be at the beginning.","type":"server_error"}}');
+      const plan = ctx.slimPlan(jinja, null);
+      ok(plan && plan.noSystem === true);
+      const effort = err('{"error":{"message":"Error: Jinja Exception: Unexpected reasoning effort high."}}');
+      const p2 = ctx.slimPlan(effort, null);
+      ok(p2 && p2.noReasoning === true);
+      eq(ctx.slimPlan(err('{"error":{"message":"Internal server error"}}'), null), null);
+      eq(ctx.slimPlan(err('{"error":{"message":"Invalid API key provided"}}', 400), null), null);
+      const folded = ctx.foldSystemMessages([
+        { role: "system", content: "A" },
+        { role: "system", content: "B" },
+        { role: "user", content: "Q" }
+      ]);
+      eq(folded.length, 1);
+      ok(folded[0].content.indexOf("A\nB\n\nQ") >= 0);
+    });
+
     await test("redactSecrets 抹掉 URL 查询串里的密钥", () => {
       eq(ctx.redactSecrets("https://x.test/v1?api_key=secret123&a=1"),
          "https://x.test/v1?api_key=***&a=1");
@@ -603,6 +622,14 @@ function ok(value, msg) {
       ok(en.indexOf("Translate the following 1") >= 0);
       const plain = ctx.buildPlainPrompt("Hello", "英文", "中文", "", "zh");
       ok(plain.indexOf("Hello") > 0 && plain.indexOf("只输出译文一行") >= 0);
+    });
+
+    await test("explainPromptFor 句子解析的重要表达最多 5 条", () => {
+      const src = "Having deliberated for hours, the committee postponed the vote.";
+      const zh = ctx.explainPromptFor(src, "中文", false, "英文", "zh");
+      ok(zh.indexOf("【重要表达】最多 5 条") >= 0);
+      const en = ctx.explainPromptFor(src, "English", false, "英文", "en");
+      ok(en.indexOf("[Key Expressions] At most 5") >= 0);
     });
 
     await test("sanitizeQuick 解析音/义/记", () => {
@@ -650,7 +677,12 @@ function ok(value, msg) {
       ok(req.messages.some((m) => m.content === "q1"));
       const chat = ctx.chatRequest("你好", "英文", "中文", [], "页面", "natural", false, "", "zh");
       eq(chat.messages[0].role, "system");
-      ok(chat.messages.some((m) => m.role === "system" && m.content.indexOf("当前页面") >= 0));
+      eq(chat.messages.filter((m) => m.role === "system").length, 1);
+      ok(chat.messages[0].content.indexOf("当前页面") >= 0);
+      ok(chat.messages[0].content.indexOf("页面") >= 0);
+      const chatEn = ctx.chatRequest("Hello", "英文", "中文", [], "Page", "natural", false, "", "en");
+      eq(chatEn.messages.filter((m) => m.role === "system").length, 1);
+      ok(chatEn.messages[0].content.indexOf("Current page") >= 0);
     });
 
     await test("translateBatch 流式端到端", async () => {
@@ -981,6 +1013,26 @@ function ok(value, msg) {
         const s = settingsFor(port);
         const res = await ctx.translateBatch(["Hello"], "中文", "", s, "英文", "", null);
         ok(res.error, "坏 JSON 应带错误信息");
+      });
+    });
+
+    await test("chatAnswer 带页面上下文只发一条 system，不触发 Qwen 模板 500", async () => {
+      await withServer(async (req, res) => {
+        const body = JSON.parse(await readBody(req));
+        const sysCount = body.messages.filter((m) => m.role === "system").length;
+        if (sysCount > 1) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: {
+            code: 500,
+            message: "While executing CallExpression at line 85, column 32 in source:\n...first %}↵ {{- raise_exception('System message must be at the beginning.')\nError: Jinja Exception: System message must be at the beginning.",
+            type: "server_error"
+          } }));
+          return;
+        }
+        writeSse(res, "你好");
+      }, async (port) => {
+        const r = await ctx.chatAnswer("Hello", "中文", settingsFor(port), [], "https://example.com", "natural", () => {}, "英文");
+        eq(r.text, "你好");
       });
     });
   }

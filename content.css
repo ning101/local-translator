@@ -331,6 +331,7 @@
   box-shadow: 0 14px 44px rgba(20, 20, 18, 0.14), 0 2px 8px rgba(20, 20, 18, 0.06);
   font: 13px/1.7 system-ui, -apple-system, "Segoe UI", sans-serif;
   animation: lt-panel-in 0.16s ease-out;
+  transition: box-shadow 0.18s ease-out;
 }
 
 .lt-explain.no-anim {
@@ -1082,6 +1083,11 @@
   box-shadow: 0 14px 44px rgba(20, 20, 18, 0.14), 0 2px 8px rgba(20, 20, 18, 0.06);
   font: 13px/1.7 system-ui, -apple-system, "Segoe UI", sans-serif;
   animation: lt-panel-in 0.16s ease-out;
+  transition: box-shadow 0.18s ease-out;
+}
+
+.lt-chat.no-anim {
+  animation: none;
 }
 
 .lt-chat.is-drag {

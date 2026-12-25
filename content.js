@@ -1775,6 +1775,8 @@
       el.style.bottom = "auto";
       el.style.left = r.left + "px";
       el.style.top = r.top + "px";
+      // 已经开始拖动即视为已入场：松手移除 is-drag 时不重播 lt-panel-in，避免窗口闪一下
+      el.classList.add("no-anim");
       el.classList.add("is-drag");
       stopDrag = beginPointerDrag(onMove, onUp, false);
       e.preventDefault();
