@@ -221,18 +221,7 @@ document.getElementById("targetLang").addEventListener("change", async (e) => {
 document.getElementById("swapLang").addEventListener("click", async () => {
   const src = document.getElementById("sourceLang");
   const tgt = document.getElementById("targetLang");
-  const curSrc = src.value;
-  const curTgt = tgt.value;
-  if (curSrc === "自动检测") {
-    src.value = curTgt === "繁体中文" ? "中文" : curTgt;
-    tgt.value = curTgt === "中文" || curTgt === "繁体中文" ? "英文" : "中文";
-  } else if (Array.from(tgt.options).some((o) => o.value === curSrc) &&
-             Array.from(src.options).some((o) => o.value === curTgt)) {
-    src.value = curTgt;
-    tgt.value = curSrc;
-  } else {
-    return;
-  }
+  if (!ltSwapLangs(src, tgt)) return;
   await updateSettings({ sourceLang: src.value, targetLang: tgt.value });
 });
 

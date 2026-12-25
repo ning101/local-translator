@@ -395,10 +395,10 @@ async function cacheClear() {
   await withKv("readwrite", (store) => { store.clear(); store.put(CACHE_VER, "__ver__"); });
 }
 
-// 缓存算法 / 前缀版本：tr8 / exp29 / qk12 是外部契约（键前缀与缓存版本），改动须
+// 缓存算法 / 前缀版本：tr8 / exp30 / qk13 是外部契约（键前缀与缓存版本），改动须
 // 同步递增本值，否则旧缓存残留；bump 任一缓存前缀时同步修改，
 // 下次运行时清掉旧版本残留；存储结构变了也要 bump（v1 的条目在开库时已丢弃）。
-const CACHE_VER = "tr8|exp29|qk12";
+const CACHE_VER = "tr8|exp30|qk13";
 let cacheVerPromise = null;
 function ensureCacheVersion() {
   if (!cacheVerPromise) {
@@ -1970,7 +1970,7 @@ const LEARN_PROFILES = {
   },
   ja: {
     word: [
-      ["读音与字形", "Reading & Script", "给出假名读音；汉字词注明音读或训读，拿不准就标注不确定。", "Give the kana reading; for kanji note on-yomi or kun-yomi, marking uncertainty if needed."],
+      ["读音与声调", "Reading & Accent", "给出假名读音与声调标记（数字式或平板/頭高/中高/尾高）；汉字词注明音读或训读与送假名，难读处标假名；拿不准就标注不确定。", "Give the kana reading and pitch accent (numeric or 平板/頭高/中高/尾高); for kanji note on-yomi/kun-yomi and okurigana, marking readings where needed; flag uncertainty."],
       ["词性与活用", "Part of Speech & Inflection", "说明词性；活用词给出基本形与常见活用形（ます/た/ない等）。", "State the part of speech; for inflectable words give the dictionary form and common forms (ます/た/ない, etc.)."],
       ["助词搭配", "Particle Collocations", "2–4 个常搭配的助词或句型，配{t}释义。", "2–4 particles or patterns it commonly takes, each glossed in {t}."],
       ["近义辨析", "Near Synonyms", "1–2 个近义词及使用场景差别；没有就写无。", "1–2 near synonyms with usage differences; write none if there is none."],
@@ -1979,8 +1979,19 @@ const LEARN_PROFILES = {
     sentence: [
       ["助词用法", "Particle Use", "最多 6 处关键助词（が/を/に/で/は等）的作用与辨析。", "Up to 6 key particles (が/を/に/で/は, etc.) and what they do."],
       ["句型与活用", "Patterns & Inflection", "1–2 个核心句型或动词/形容词活用，说明接续规则。", "1–2 core patterns or verb/adjective inflections, with connection rules."],
+      ["难读与声调", "Readings & Accent", "对句中难读汉字词标假名读音，关键词附声调标记（最多 4 处）。", "Mark kana readings for hard kanji in the sentence and accent the key words (at most 4)."],
       ["语气与省略", "Tone & Omission", "1–2 处敬体/常体、主语省略或言外之意。", "1–2 points on polite/plain style, omitted subjects or implication."]
-    ]
+    ],
+    card: [
+      ["读音", "Reading", "假名读音，送假名写全；可附声调标记（数字式或平板/頭高/中高/尾高），拿不准就省略声调。", "Kana reading with okurigana written out; optionally a pitch-accent mark (numeric or 平板/頭高/中高/尾高); omit the accent if unsure."],
+      ["释义", "Meaning", "词性. 简短释义（最多 2 个义项）；变形词注原型。", "Part of speech and short definition (at most 2 senses); for inflected forms note the lemma."],
+      ["记忆", "Memory", "汉字音读/训读、送假名拆分或形象联想，一句以内，不编造词源。", "On-yomi/kun-yomi split, okurigana breakdown or a vivid hook, one line; never invent etymology."]
+    ],
+    cardEx: "音 てんき①\n义 名. 天气\n记 天+気 音读テン、キ；平板\n\n",
+    first: {
+      en: "## Meaning\n(first line: kana reading with an optional pitch-accent mark, part of speech, the 1–2 most common senses; then one blank line and 2–4 sentences on the core meaning, usual translations and typical usage)\n",
+      zh: "## 释义\n（第一行放假名读音与声调标记、词性与 1–2 个最常用义项；空一行写 2–4 句核心含义、常见译法与适用场景）\n"
+    }
   },
   ko: {
     word: [
@@ -2232,8 +2243,11 @@ function learnSectionsFor(sourceLang, word, target, en) {
   const cnHdr = isChineseTarget(target);
   const names = rows.map((r) => (cnHdr ? r[0] : r[1]));
   const fill = (s) => String(s).replace(/\{t\}/g, target);
+  const prof = LEARN_PROFILES[profile] || {};
+  const first = word && prof.first ? (en ? prof.first.en : prof.first.zh) : "";
   return {
     names,
+    first,
     headers: names.map((n) => "## " + n).join(" / "),
     lines: rows.map((r, i) => (en ? "[" + names[i] + "] " + fill(r[3]) : "【" + names[i] + "】" + fill(r[2]))),
     example: cnHdr
@@ -2355,9 +2369,9 @@ function explainCompactPrompt(t, target, clipped, sourceLang, L, antiLoop) {
     : "";
   if (isSingleWord(t)) {
     const sec = learnSectionsFor(sourceLang, true, target, en);
-    const first = cnHdr
+    const first = (sec && sec.first) || (cnHdr
       ? "## 释义\n（音标+词性+义项；2–3 句总述）"
-      : "## Meaning";
+      : "## Meaning");
     const h = sec
       ? first + "\n" + sec.headers.replace(/ \/ /g, "\n")
       : first + (cnHdr
@@ -2397,7 +2411,7 @@ async function explainAnswer(text, lang, settings, onDelta, sourceLang, signal) 
   if (!t) return { text: "" };
   const word = isSingleWord(t);
   // 键里必须包含会改变 system 提示词的设置，否则改了规则仍命中旧缓存
-  const ck = await cacheKey("exp29|", [s.endpoint, L, s.model, src, target,
+  const ck = await cacheKey("exp30|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), t]);
   const [hit] = await cacheGetMany([ck]);
   if (hit && String(hit).trim()) {
@@ -2503,6 +2517,21 @@ function cardPromptFor(w, target, sourceLang, L) {
   const { en, srcHint } = promptContext(sourceLang, L);
   const t = targetName(target, L);
   const cn = isChineseTarget(t);
+  const def = langDefOf(sourceLang);
+  const prof = def && LEARN_PROFILE_OF[def.key] ? LEARN_PROFILES[LEARN_PROFILE_OF[def.key]] : null;
+  if (prof && prof.card && prof.card.length >= 3 && prof.cardEx) {
+    const fill = (s) => String(s).replace(/\{t\}/g, t);
+    const pre = ["音", "义", "记"];
+    const spec = prof.card.slice(0, 3).map((r, i) => pre[i] + " " + fill(en ? r[3] : r[2])).join("\n");
+    return pick(
+      "Write a hover card for the " + (srcHint ? srcHint + " " : "") + "word “" + w + "”. Keep the line prefixes exactly 音 / 义 / 记 (fixed markers, do not translate them); everything after the prefix must be in " + t + ". Output exactly 3 lines:\n" +
+      spec + "\nNo preamble, examples, code fences or bold.\n\n" +
+      pick("Format example:\n", L, "格式示例：\n") + prof.cardEx, L,
+      "给这个" + srcHint + "单词「" + w + "」写悬停词卡。前缀固定照抄「音 / 义 / 记」，其余用" + t + "，只输出三行：\n" +
+      spec + "\n不要开场白、例句、代码围栏或加粗。\n\n" +
+      "格式示例：\n" + prof.cardEx
+    );
+  }
   const example = cn
     ? pick("Format example:\n", L, "格式示例：\n") +
       "音 /nɪˌɡoʊʃiˈeɪʃn/\n义 n. 谈判，磋商\n" +
@@ -2555,7 +2584,7 @@ async function quickAnswer(text, lang, settings, onDelta, sourceLang, signal) {
   const w = String(text || "").trim().slice(0, HOOK_MAX_LEN);
   if (!w) return { text: "" };
 
-  const ck = await cacheKey("qk12|", [s.endpoint, L, s.model, src, target,
+  const ck = await cacheKey("qk13|", [s.endpoint, L, s.model, src, target,
     String(s.extraRule || ""), String(s.temperature), w]);
   const [hit] = await cacheGetMany([ck]);
   if (hit && String(hit).trim()) return { text: sanitizeQuick(hit, target), cached: true };
@@ -2651,6 +2680,10 @@ function sanitizeQuick(reply, target) {
       if (!ipa) ipa = v;
       continue;
     }
+
+    // 词卡读音行：假名读音（可附声调标记），不带斜杠也识别；与目标文字无关
+    const kanaRead = /^音\s*[：:]?\s*([\u3040-\u30ff][\u3040-\u30ff、ー①②③④⑤⑥⑦⑧⑨⑩\d()（）平板頭高中尾高]{0,39})$/.exec(line);
+    if (kanaRead) { if (!ipa) ipa = kanaRead[1]; continue; }
 
     if (/^(?:音标|音|ipa)\s*[：:]/i.test(line) || /^(?:音标|音|ipa)[\s（(]/i.test(line)) {
       const mm = /(\/[^\/\u4e00-\u9fff]{1,30}\/)/.exec(line);

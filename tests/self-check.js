@@ -639,6 +639,17 @@ function ok(value, msg) {
       eq(ctx.sanitizeQuick("音 /x/\n例句：不要\n义 n. 测试", "中文"), "音 /x/\n义 n. 测试");
     });
 
+    await test("日文词卡读音与声调", () => {
+      const card = ctx.cardPromptFor("天気", "中文", "日文", "zh");
+      ok(card.indexOf("音 假名读音") >= 0);
+      ok(card.indexOf("てんき①") >= 0);
+      eq(ctx.sanitizeQuick("音 てんき①\n义 名. 天气\n记 天与気会意，指头顶的天空", "中文"),
+         "音 てんき①\n义 名. 天气\n记 天与気会意，指头顶的天空");
+      const sec = ctx.learnSectionsFor("日文", true, "中文", false);
+      ok(sec && sec.first.indexOf("## 释义") === 0);
+      ok(sec.first.indexOf("假名读音") >= 0);
+    });
+
     await test("isSingleWord / sectionsOk / 重复检测", () => {
       ok(ctx.isSingleWord("hello"));
       ok(ctx.isSingleWord("日本語"));

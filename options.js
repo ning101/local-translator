@@ -254,15 +254,15 @@ function isOddVoice(name) {
   return !base || LT_NOVELTY_VOICES.has(base);
 }
 
-function localNames(lang) {
-  const want = String(lang || "").replace("_", "-").toLowerCase();
+// 本机音色收集公共体：跳过异常音色、按名字去重、按名字排序。
+// 两个入口只差语言匹配规则（精确标签匹配 vs 规范 key 匹配）。
+function collectLocalVoices(matches) {
   const seen = new Set();
   const out = [];
   for (const v of localVoices()) {
     const name = String(v.name || "").trim();
     if (!name || isOddVoice(name)) continue;
-    const l = String(v.lang || "").replace("_", "-").toLowerCase();
-    if (l !== want || seen.has(name)) continue;
+    if (!matches(v) || seen.has(name)) continue;
     seen.add(name);
     out.push(name);
   }
@@ -270,22 +270,17 @@ function localNames(lang) {
   return out;
 }
 
+function localNames(lang) {
+  const want = String(lang || "").replace("_", "-").toLowerCase();
+  return collectLocalVoices((v) => String(v.lang || "").replace("_", "-").toLowerCase() === want);
+}
+
 // 按翻译语言的规范 key 找本机音色：zh 收 zh-CN / zh-Hans，
 // zh-TW 收 zh-TW / zh-HK / zh-Hant，ar 收 ar-SA / ar-EG 等
 function localNamesByKey(key) {
   const want = String(key || "").trim();
   if (!want || want === "en") return localNames("en-US");
-  const seen = new Set();
-  const out = [];
-  for (const v of localVoices()) {
-    const name = String(v.name || "").trim();
-    if (!name || isOddVoice(name)) continue;
-    if (canonicalLang(v.lang) !== want || seen.has(name)) continue;
-    seen.add(name);
-    out.push(name);
-  }
-  out.sort((a, b) => a.localeCompare(b));
-  return out;
+  return collectLocalVoices((v) => canonicalLang(v.lang) === want);
 }
 
 let voicesWait = null;
@@ -318,17 +313,6 @@ function currentSource() {
 function setRadio(src) {
   const el = document.querySelector('input[name="speechSource"][value="' + src + '"]');
   if (el) el.checked = true;
-}
-
-function storedLangMap(obj) {
-  const out = {};
-  if (!obj || typeof obj !== "object") return out;
-  for (const k of Object.keys(obj)) {
-    const key = canonicalLang(k);
-    const v = String(obj[k] || "").trim();
-    if (key && v && SPEECH_KEYS.has(key)) out[key] = v;
-  }
-  return out;
 }
 
 let loadedSnapshot = "";
@@ -407,18 +391,18 @@ async function loadSettings() {
   voiceStore.api = {
     us: String(s.ttsVoice || DEFAULTS.ttsVoice),
     uk: String(s.ttsVoiceUK || ""),
-    langs: storedLangMap(s.ttsVoiceLangs)
+    langs: cleanLangs(s.ttsVoiceLangs)
   };
   const edgeUK = LT_DEAD_EDGE_VOICES[String(s.edgeVoiceUK || "").trim()] || String(s.edgeVoiceUK || "");
   voiceStore.edge = {
     us: String(s.edgeVoice || DEFAULTS.edgeVoice),
     uk: edgeUK,
-    langs: storedLangMap(s.edgeVoiceLangs)
+    langs: cleanLangs(s.edgeVoiceLangs)
   };
   voiceStore.local = {
     us: String(s.localVoice || ""),
     uk: String(s.localVoiceUK || ""),
-    langs: storedLangMap(s.localVoiceLangs)
+    langs: cleanLangs(s.localVoiceLangs)
   };
   showSource(src, false, preferredSpeechKey(s));
   if (src === "api") voiceCacheTip();
@@ -1318,6 +1302,20 @@ async function playUrl(url, rate) {
   await a.play();
 }
 
+// api/edge 试听公共收尾：把返回的 base64 转临时 URL 播放并给出结果标签；
+// 播放失败时释放临时 URL。stale 用于丢弃已被新试听取代的结果。
+async function playPreviewClip(res, rate, label, sourceLabel, voiceLabel, stale) {
+  const objUrl = b64ToUrl(res.b64, res.type);
+  try {
+    await playUrl(objUrl, rate);
+    if (stale()) return;
+    previewTip(label + " · " + sourceLabel + " · " + voiceLabel + " · " + rate + "×");
+  } catch (e) {
+    dropUrl(objUrl);
+    previewTip(ltT("播放失败：{err}", { err: e.message || e }), true);
+  }
+}
+
 function apiRequest(text, lang, settings) {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage({ type: "apiTts", text, lang, settings },
@@ -1381,16 +1379,8 @@ async function preview(opts) {
       previewTip(ltT("接口发音没取到音频：{err}（可换一个音色）", { err: res.error || ltT("空音频") }), true);
       return;
     }
-    const objUrl = b64ToUrl(res.b64, res.type);
-    try {
-      await playUrl(objUrl, rate);
-      if (stale()) return;
-      const label = key === "en" ? (lang === "en-GB" ? ltT("英音") : ltT("美音")) : langLabel(key);
-      previewTip(label + " · " + ltT("接口发音") + " · " + (voice || ltT("（自动选择）")) + " · " + rate + "×");
-    } catch (e) {
-      dropUrl(objUrl);
-      previewTip(ltT("播放失败：{err}", { err: e.message || e }), true);
-    }
+    const label = key === "en" ? (lang === "en-GB" ? ltT("英音") : ltT("美音")) : langLabel(key);
+    await playPreviewClip(res, rate, label, ltT("接口发音"), voice || ltT("（自动选择）"), stale);
     return;
   }
 
@@ -1414,16 +1404,8 @@ async function preview(opts) {
         : ltT("Edge 发音没取到音频：{err}（可换一个音色）", { err: res.error || ltT("空音频") }), true);
       return;
     }
-    const objUrl = b64ToUrl(res.b64, res.type);
-    try {
-      await playUrl(objUrl, rate);
-      if (stale()) return;
-      const label = key === "en" ? (edgeLang === "en-GB" ? ltT("英音") : ltT("美音")) : langLabel(key);
-      previewTip(label + " · " + ltT("Edge 发音") + " · " + voice + " · " + rate + "×");
-    } catch (e) {
-      dropUrl(objUrl);
-      previewTip(ltT("播放失败：{err}", { err: e.message || e }), true);
-    }
+    const label = key === "en" ? (edgeLang === "en-GB" ? ltT("英音") : ltT("美音")) : langLabel(key);
+    await playPreviewClip(res, rate, label, ltT("Edge 发音"), voice, stale);
     return;
   }
 
@@ -1589,21 +1571,7 @@ $("uiLang").addEventListener("change", (e) => {
   applyUiLang(e.target.value);
 });
 $("swapLang").addEventListener("click", () => {
-  const srcEl = $("sourceLang");
-  const tgtEl = $("targetLang");
-  const curSrc = srcEl.value;
-  const curTgt = tgtEl.value;
-  if (curSrc === "自动检测") {
-    srcEl.value = curTgt === "繁体中文" ? "中文" : curTgt;
-    tgtEl.value = curTgt === "中文" || curTgt === "繁体中文" ? "英文" : "中文";
-    return;
-  }
-  const hasSrcInTgt = Array.from(tgtEl.options).some((o) => o.value === curSrc);
-  const hasTgtInSrc = Array.from(srcEl.options).some((o) => o.value === curTgt);
-  if (hasSrcInTgt && hasTgtInSrc) {
-    srcEl.value = curTgt;
-    tgtEl.value = curSrc;
-  }
+  ltSwapLangs($("sourceLang"), $("targetLang"));
 });
 
 document.querySelectorAll('input[name="speechSource"]').forEach((el) => {

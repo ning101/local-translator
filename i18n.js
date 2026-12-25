@@ -855,6 +855,27 @@ function ltLangDir(lang) {
   return LT_RTL_KEYS[key] ? "rtl" : "ltr";
 }
 
+// 交换源/目标语言：源语言为「自动检测」时按目标语言挑一个具体语言，
+// 否则仅当两个语言都能在对方下拉里找到时才交换。返回是否发生了交换。
+// 设置页与弹窗共用；两边只改 select 的值，是否落库由调用方决定。
+function ltSwapLangs(srcEl, tgtEl) {
+  var curSrc = srcEl.value;
+  var curTgt = tgtEl.value;
+  if (curSrc === "自动检测") {
+    srcEl.value = curTgt === "繁体中文" ? "中文" : curTgt;
+    tgtEl.value = curTgt === "中文" || curTgt === "繁体中文" ? "英文" : "中文";
+    return true;
+  }
+  var hasSrcInTgt = Array.prototype.some.call(tgtEl.options, function (o) { return o.value === curSrc; });
+  var hasTgtInSrc = Array.prototype.some.call(srcEl.options, function (o) { return o.value === curTgt; });
+  if (hasSrcInTgt && hasTgtInSrc) {
+    srcEl.value = curTgt;
+    tgtEl.value = curSrc;
+    return true;
+  }
+  return false;
+}
+
 // 给静态页面用：data-i18n / data-i18n-ph / data-i18n-title / data-i18n-aria
 function ltApplyI18n(root) {
   var doc = root || (typeof document !== "undefined" ? document : null);
@@ -894,4 +915,5 @@ if (typeof window !== "undefined") {
   window.ltLangShort = ltLangShort;
   window.ltLangDir = ltLangDir;
   window.ltApplyI18n = ltApplyI18n;
+  window.ltSwapLangs = ltSwapLangs;
 }

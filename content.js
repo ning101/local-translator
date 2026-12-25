@@ -2874,14 +2874,15 @@
     return hit || localVoiceList(lang, all)[0] || null;
   }
 
-  function speakLocal(text, lang) {
+  function speakLocal(text, lang, stale) {
     if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) {
       setStatus(ltT("这个浏览器不支持语音朗读，换 Chrome / Edge"));
       return;
     }
     const mySeq = speakSeq;
     const go = () => {
-      if (mySeq !== speakSeq) return false;
+      // stale 是 speak() 传入的过期判定：等音色期间词卡关了，本机发音也跟着作废
+      if (mySeq !== speakSeq || (stale && stale())) return false;
       try {
         speechSynthesis.cancel();
         const wantUK = String(lang || "").toLowerCase() === "en-gb";
@@ -3247,30 +3248,39 @@
     return new Blob([bytes], { type: "audio/mpeg" });
   }
 
-  async function edgeAudioUrl(text, voice, lang) {
-    const key = "edge|" + voice + "|" + lang + "|" + text;
+  const audioPending = new Map();
+
+  // 统一音频缓存入口：命中即重排返回；同键并发共享在途任务；成功后写双缓存。
+  function cachedClip(key, produce) {
     const hit = ttsCache.get(key);
     if (hit) {
       ttsCache.delete(key);
       ttsCache.set(key, hit);
-      return hit;
+      return Promise.resolve(hit);
     }
-    let blob;
-    try {
-      blob = await edgeTTSInPage(text, voice, lang);
-    } catch (e) {
-      // Edge 浏览器保留 background 的旧路径兜底；Chrome 下后台连接必被拒绝，
-      // 不再多等一次。
-      if (!/\bEdg\//i.test(String(navigator.userAgent || ""))) throw e;
-      const res = await send({ type: "edgeTts", text, voice, lang });
-      if (!res || res.error || !res.b64) throw new Error((res && res.error) || (e && e.message) || "empty");
-      const clip = clipFromB64(res.b64, res.type || "audio/mpeg");
-      rememberAudio(key, clip);
-      return clip;
-    }
-    const clip = { url: URL.createObjectURL(blob), bytes: await blob.arrayBuffer() };
-    rememberAudio(key, clip);
-    return clip;
+    if (audioPending.has(key)) return audioPending.get(key);
+    const task = produce().then((clip) => { rememberAudio(key, clip); return clip; })
+      .finally(() => { audioPending.delete(key); });
+    audioPending.set(key, task);
+    return task;
+  }
+
+  async function edgeAudioUrl(text, voice, lang) {
+    const key = "edge|" + voice + "|" + lang + "|" + text;
+    return cachedClip(key, async () => {
+      let blob;
+      try {
+        blob = await edgeTTSInPage(text, voice, lang);
+      } catch (e) {
+        // Edge 浏览器保留 background 的旧路径兜底；Chrome 下后台连接必被拒绝，
+        // 不再多等一次。
+        if (!/\bEdg\//i.test(String(navigator.userAgent || ""))) throw e;
+        const res = await send({ type: "edgeTts", text, voice, lang });
+        if (!res || res.error || !res.b64) throw new Error((res && res.error) || (e && e.message) || "empty");
+        return clipFromB64(res.b64, res.type || "audio/mpeg");
+      }
+      return { url: URL.createObjectURL(blob), bytes: await blob.arrayBuffer() };
+    });
   }
 
   function apiReady() {
@@ -3287,28 +3297,15 @@
     return ltApiVoiceFor(cfg, lang);
   }
 
-  const audioPending = new Map();
-
   function apiAudioUrl(text, lang) {
     const voice = apiVoiceFor(lang);
     const key = "api|" + (cfg.ttsEndpoint || cfg.endpoint || "") + "|" + (cfg.ttsModel || "") +
       voice + "|" + text;
-    const hit = ttsCache.get(key);
-    if (hit) {
-      ttsCache.delete(key);
-      ttsCache.set(key, hit);
-      return Promise.resolve(hit);
-    }
-    if (audioPending.has(key)) return audioPending.get(key);
-    const task = (async () => {
+    return cachedClip(key, async () => {
       const res = await send({ type: "apiTts", text, lang });
       if (!res || res.error || !res.b64) throw new Error((res && res.error) || "empty");
-      const clip = clipFromB64(res.b64, res.type || "audio/mpeg");
-      rememberAudio(key, clip);
-      return clip;
-    })().finally(() => { audioPending.delete(key); });
-    audioPending.set(key, task);
-    return task;
+      return clipFromB64(res.b64, res.type || "audio/mpeg");
+    });
   }
 
   // 预取与翻译并行，但走空闲调度且单并发：翻译 / 解析 / 助手的即时请求优先，
@@ -3590,6 +3587,7 @@
 
   function stopAudio() {
     speakSeq++;
+    stopGen++;
     if (speakBusyBtn) { try { speakBusyBtn.classList.remove("is-busy"); } catch (e) {  } speakBusyBtn = null; }
     // 进度条归零，并清掉共享 audio 的位置：Web Audio 适配器的 pause() 会保留 offset，
     // 不清的话下次打开面板时 syncPlayerUI() 又把旧进度画回进度条
@@ -3671,6 +3669,17 @@
 
   let lastLang = "en-US";
   let speakBusyBtn = null;
+  let speakBusySeq = 0;
+  // 各播放槽位在途发音的 seq；过期发音收尾时只暂停自己仍占着的槽位，
+  // 同槽位已有新发音接手时不能再暂停，否则会把刚点出来的声音停掉
+  const slotOwner = { player: 0, mini: 0, audio: 0 };
+  // 各槽位独立世代号：只有同槽位的新发音、stopAudio() 或词卡关卡能作废
+  // 一次在途发音。别的槽位（如悬停词卡自动发音）递增 speakSeq 不再
+  // 误伤面板发音按钮——否则翻译进行中词卡弹出取音频时，点出来的
+  // 句子朗读会被静默丢弃，只能重新点击
+  const slotGen = { player: 0, mini: 0, audio: 0 };
+  // stopAudio() 递增：停掉一切在途发音（它本就暂停全部播放元素）
+  let stopGen = 0;
 
   async function speak(text, lang, btn, slot) {
     const full = String(text || "").trim();
@@ -3681,9 +3690,19 @@
     }
     lastLang = lang || lastLang || "en-US";
     const seq = ++speakSeq;
+    const ownerKey = slot || "audio";
+    slotOwner[ownerKey] = seq;
+    const myGen = ++slotGen[ownerKey];
+    const myStop = stopGen;
+    // 词卡世代号：关卡/换卡时 miniSeq 递增，只作废该卡自己的在途发音；
+    // 面板发音按钮（player 槽位）不受词卡开关影响——否则翻译进行中
+    // 词卡恰好开着，点击发音按钮取回的音频会被关卡动作暂停掉
+    const myMiniSeq = miniSeq;
+    const stale = () => slotGen[ownerKey] !== myGen || stopGen !== myStop || (slot === "mini" && myMiniSeq !== miniSeq);
     if (speakBusyBtn && speakBusyBtn !== btn) speakBusyBtn.classList.remove("is-busy");
     if (btn) btn.classList.add("is-busy");
     speakBusyBtn = btn || null;
+    speakBusySeq = btn ? seq : 0;
 
     // 音频上下文要在点击的同步阶段解锁：取音频要等网络，回来时手势可能已过期
     if (blobMediaBlocked) audCtx();
@@ -3706,12 +3725,18 @@
         let fallbackNote = "";
 
         for (const c of attempts) {
-          if (seq !== speakSeq) return;
+          if (stale()) return;
           try {
             if (c.note) fallbackNote = c.note;
             const clip = c.api ? await apiAudioUrl(t, lang || lastLang) : await edgeAudioUrl(t, c.edge, lang);
+            if (stale()) return;
             await playClip(clip, withRate, slot);
-            if (seq !== speakSeq) { try { speakTarget(slot).pause(); } catch (e) {  } return; }
+            if (stale()) {
+              // 只有这次发音仍占着自己的槽位才暂停；同槽位的新发音已接管
+              // 播放元素，这里再暂停会把刚点出来的声音停掉
+              if (slotOwner[ownerKey] === seq) { try { speakTarget(slot).pause(); } catch (e) {  } }
+              return;
+            }
             return;
           } catch (e) {
             if (e && e.message && e.message !== "blocked") failMsg = String(e.message);
@@ -3723,7 +3748,7 @@
 
           }
         }
-        if (seq !== speakSeq) return;
+        if (stale()) return;
         if (v.api) {
           setStatus(fallbackNote
             ? fallbackNote + "，也没取到音频，已改用本机语音"
@@ -3734,11 +3759,14 @@
           setStatus(ltT("「{voice}」没取到音频，已改用本机语音", { voice: want }));
         }
       }
-      if (seq === speakSeq) speakLocal(t, lang);
+      if (!stale()) speakLocal(t, lang, stale);
     } finally {
-      if (btn && seq === speakSeq) {
+      // 不论这次发音是否中途作废，都清掉按钮忙状态，
+      // 但只清自己登记的那次（speakBusySeq），避免误清同按钮上新发音的忙状态
+      if (btn && speakBusySeq === seq) {
         btn.classList.remove("is-busy");
         if (speakBusyBtn === btn) speakBusyBtn = null;
+        speakBusySeq = 0;
       }
     }
   }
@@ -4370,9 +4398,10 @@
 
   function hideMini() {
     miniSeq++;
-    // 词卡关闭时作废在途发音：speak() 取回音频后靠 speakSeq 拦截过期请求，
-    // 不递增的话关闭后再打开新卡，旧卡的异步发音会突然响起并抢占 miniAudio。
-    speakSeq++;
+    // 词卡关闭时作废该卡自己的在途发音：speak() 捕获词卡世代号，取回音频后
+    // 靠它拦截过期请求，不递增的话关闭后再打开新卡，旧卡的异步发音会突然
+    // 响起并抢占 miniAudio。注意不能递增 speakSeq——那会连面板发音按钮的
+    // 在途请求一起作废（翻译进行中词卡开着时点发音按钮就会哑掉）。
     miniScope.abort();
     clearTimeout(miniHideTimer);
     clearTimeout(miniCloseTimer);
@@ -4548,7 +4577,9 @@
     miniExpire = setTimeout(() => { if (!miniOver) hideMini(); }, 9000);
 
     // 词卡自动发音：卡片弹出后自动读一遍该词（设置页可关闭）；英语默认美音
-    if (cfg.hoverSpeak && choices && choices.length) {
+    // 句子播放器正在读时不抢读：卡片照常弹出显示释义，句子继续读，
+    // 否则解析完成瞬间重探悬停弹出的词卡会把正在朗读的句子掐断
+    if (cfg.hoverSpeak && choices && choices.length && !(playerAudio && !playerAudio.paused)) {
       try { speak(word, speakLang, null, "mini"); } catch (e) {  }
     }
 
