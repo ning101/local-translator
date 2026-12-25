@@ -297,7 +297,7 @@ function loadContent(store) {
       " mdToHtml, splitSections, escapeHtml, mdInline, speechTagFor, speechKeyOf," +
       " isWordLike, langDefOf, detectScript, matchesScript, countScript," +
       " localBaseName, pronChoicesForTag, shortLangName, makeStreamScope," +
-      " decideParallel, stepDown429 };\n" +
+      " decideParallel, stepDown429, deepCollectWanted, skipMarked, pageNotranslate };\n" +
       marker
   );
   run(src, ctx, "content.js");
@@ -810,6 +810,46 @@ function ok(value, msg) {
       eq(t.stepDown429(2, 2), { conc: 1, detected: 1 });
       eq(t.stepDown429(3, 4), { conc: 1, detected: 1 }, "降级后写回会话记忆取较小值");
       eq(t.stepDown429(1, 1), { conc: 1, detected: 1 }, "单并发不再降");
+    });
+    await test("div 汤兜底 deepCollectWanted", () => {
+      eq(t.deepCollectWanted(2, 100, 5000), true, "块级结果过少");
+      eq(t.deepCollectWanted(50, 200, 5000), true, "块级字数低于页面可见文本 30%");
+      eq(t.deepCollectWanted(50, 2000, 5000), false, "块级字数足够");
+      eq(t.deepCollectWanted(5, 10, 300), false, "短页面不触发兜底");
+      eq(t.deepCollectWanted(1, 0, 0), true);
+    });
+
+    await test("采集跳过规则 notranslate/contenteditable", () => {
+      const mk = (attrs, cls, parent) => {
+        const el = {
+          attributes: attrs || [],
+          className: cls || "",
+          parentElement: parent || null,
+          getAttribute(k) { const h = this.attributes.find((a) => a[0] === k); return h ? h[1] : null; },
+          closest(sel) {
+            let n = el;
+            while (n) {
+              if (sel.indexOf('translate="no"') >= 0 && n.getAttribute && n.getAttribute("translate") === "no") return n;
+              if (sel.indexOf(".notranslate") >= 0 && (n.className || "").split(/\s+/).indexOf("notranslate") >= 0) return n;
+              n = n.parentElement;
+            }
+            return null;
+          }
+        };
+        return el;
+      };
+      eq(t.skipMarked(mk([["translate", "no"]], "")), true, "translate=no 属性");
+      eq(t.skipMarked(mk([], "foo notranslate")), true, "notranslate class");
+      eq(t.skipMarked(mk([], "", mk([["translate", "no"]], ""))), true, "祖先链标记");
+      eq(t.skipMarked(mk([], "normal")), false, "普通节点不跳过");
+      eq(t.skipMarked(null), false);
+      const doc = t.__doc || ctx.document;
+      const orig = doc.querySelector;
+      doc.querySelector = (s) => s.indexOf('meta[name="google"]') >= 0 ? { content: "notranslate" } : null;
+      eq(t.pageNotranslate(), true, "整页 meta notranslate");
+      doc.querySelector = () => null;
+      eq(t.pageNotranslate(), false, "无 meta 不跳过整页");
+      doc.querySelector = orig;
     });
 
     await test("mdToHtml 标题/列表/表格/代码", () => {

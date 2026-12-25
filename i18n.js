@@ -533,6 +533,7 @@ var LT_EN = {
   "翻译没成功（{failed} 段都没有结果），可再点一次重试": "Translation failed for all {failed} blocks; click again to retry",
   "没有需要翻译的内容": "Nothing to translate",
   "正在翻译 {done}/{total} 段，点状态条可停止": "Translating {done}/{total} blocks; click the status bar to stop",
+  "首屏已译 {ok} 段，滚动自动翻译其余 {n} 段": "First screen translated ({ok} blocks); the remaining {n} translate as you scroll",
   "正在翻译，稍等一下…": "Translating, one moment…",
   "这页已经全部译完了（{already} 段），没有新的段落": "This page is fully translated ({already} blocks); nothing new",
   "没找到符合源语言（{lang}）的可翻译段落，可检查设置中的源语言或改用划词解析":

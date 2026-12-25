@@ -40,6 +40,9 @@
     const next = Math.max(1, Math.floor(conc / 2));
     return { conc: next, detected: Math.min(detected || next, next) };
   };
+  // div 汤页面判定：块级结果过少，或块级字数远小于页面可见文本量 → 改细粒度采集
+  const deepCollectWanted = (count, blockChars, pageChars) =>
+    count < 3 || (pageChars > 400 && blockChars < pageChars * 0.3);
 
   // 面板几何等状态写 chrome.storage.local：写入失败不抛，避免拖垮交互
   function safeStorageSet(obj) {
@@ -57,6 +60,18 @@
   // 并发探测结果的会话记忆键：配置（源/目标语言、每批字符数、手动并发）不变时
   // 沿用已探测的并发，避免每次点击都重新走首包独占 + 两批探测。
   let concMemKey = "";
+  // 探测结果跨标签页复用：持久化在 chrome.storage.local，键含 endpoint/模型/语言对/每批字符数
+  let lazyTeardown = null;
+  async function readConcProbe(key) {
+    try {
+      const r = await chrome.storage.local.get(key);
+      const v = Number(r && r[key]) || 0;
+      return v >= 1 && v <= 4 ? v : 0;
+    } catch (e) { return 0; }
+  }
+  function writeConcProbe(key, v) {
+    safeStorageSet({ [key]: v });
+  }
 
   const abortHooks = new Set();
   function setAborted(v) {
@@ -701,9 +716,9 @@
   }
 
   function prioritizeByViewport(entries) {
-    if (entries.length <= 1) return entries.map((e) => e.el);
+    if (entries.length <= 1) return entries;
     entries.sort((a, b) => a.tier - b.tier);
-    return entries.slice(0, BLOCK_CAP).map((e) => e.el);
+    return entries.slice(0, BLOCK_CAP);
   }
 
   function inlineTextLen(el) {
@@ -749,7 +764,28 @@
     return true;
   }
 
+  function visiblePageChars() {
+    const body = document.body;
+    if (!body) return 0;
+    let t = "";
+    try { t = body.innerText || ""; } catch (e) { t = ""; }
+    if (!t) t = body.textContent || "";
+    return t.length;
+  }
+
+  // 站点跳过约定（与沉浸式翻译 / Google 同构）：translate="no" 属性、notranslate class
+  // （均沿祖先链判定），以及整页 meta name="google" content="notranslate"。
+  const NOTRANSLATE_SEL = '[translate="no"],.notranslate';
+  function pageNotranslate() {
+    return !!document.querySelector('meta[name="google"][content="notranslate"]');
+  }
+  function skipMarked(el) {
+    if (!el || !el.closest) return false;
+    return !!el.closest(NOTRANSLATE_SEL);
+  }
+
   function collect() {
+    if (pageNotranslate()) return finishCollect([]);
     const all = document.querySelectorAll(BLOCK_SEL);
     const entries = [];
     const minLen = sourceMinLen();
@@ -761,6 +797,8 @@
       // （only 模式只是用 CSS 隐藏），二次翻译时嵌套块会被重复选中并再注入一次。
       if (el.closest("[data-lt-done]")) continue;
       if (el.closest(OWN_UI_SEL)) continue;
+      if (el.closest("[data-lt-queued]")) continue;
+      if (skipMarked(el)) continue;
 
       const t = el.textContent;
       if (!matchesSourceLang(t)) continue;
@@ -790,6 +828,7 @@
   }
 
   function collectDeep() {
+    if (pageNotranslate()) return finishCollect([]);
     const sel = "div,span,p,li,td,th,blockquote,section,article,aside,dd,dt," +
       "figcaption,summary,h1,h2,h3,h4,h5,h6,label,font";
     const entries = [];
@@ -799,6 +838,7 @@
     for (const el of document.querySelectorAll(sel)) {
       if (entries.length >= SCAN_CAP) break;
       if (el.closest("[data-lt-done]")) continue;
+      if (el.closest("[data-lt-queued]")) continue;
       if (ownTextLen(el) < minLen) continue;
 
       let anc = el.parentElement;
@@ -813,6 +853,7 @@
       if (!matchesSourceLang(t)) continue;
 
       if (el.closest(OWN_UI_SEL)) continue;
+      if (skipMarked(el)) continue;
       if (el.closest("pre,code,textarea,[contenteditable]:not([contenteditable='false'])")) continue;
 
       const r = visibleRect(el);
@@ -898,7 +939,19 @@
       else el.appendChild(holder);
     } else {
       copyOrigStyle(el, holder);
-      el.insertAdjacentElement("afterend", holder);
+      const parent = el.parentElement;
+      const pd = parent ? getComputedStyle(parent).display : "";
+      if (parent && (pd.indexOf("flex") >= 0 || pd.indexOf("grid") >= 0)) {
+        // flex/grid 父容器：译文作兄弟插入会成为新的 flex/grid 项撑坏横排布局，
+        // 把原文与译文一起包进 wrapper 原位替换，wrapper 接管原文在父容器中的位置。
+        const wrap = document.createElement("div");
+        wrap.className = "lt-wrap";
+        el.replaceWith(wrap);
+        wrap.appendChild(el);
+        wrap.appendChild(holder);
+      } else {
+        el.insertAdjacentElement("afterend", holder);
+      }
     }
     if (m === "only") hideOrig(el, inner);
     reportPageStateSoon();
@@ -927,10 +980,16 @@
   }
 
   function clearAll() {
+    if (lazyTeardown) { const fn = lazyTeardown; lazyTeardown = null; fn(); }
     document.querySelectorAll(".lt-tr").forEach((n) => n.remove());
     document.querySelectorAll("[data-lt-done]").forEach((n) => {
       delete n.dataset.ltDone;
       showOrig(n);
+    });
+    document.querySelectorAll(".lt-wrap").forEach((w) => {
+      const orig = w.firstElementChild;
+      if (orig && w.children.length === 1) orig.replaceWith(w);
+      else w.remove();
     });
     reportPageState();
   }
@@ -1020,7 +1079,9 @@
 
     let blocks = collect();
 
-    if (blocks.length < 3) {
+    // div 汤页面（正文在 div 里）：块级结果过少，或块级字数远小于页面可见文本量，改细粒度采集
+    const blockChars = blocks.reduce((n, b) => n + b.el.textContent.length, 0);
+    if (deepCollectWanted(blocks.length, blockChars, visiblePageChars())) {
       const prevMore = morePending;
       const deep = collectDeep();
       if (deep.length > blocks.length) blocks = deep;
@@ -1041,11 +1102,11 @@
     }
 
     const items = [];
-    for (const el of blocks) {
-      const s = serialize(el);
+    for (const b of blocks) {
+      const s = serialize(b.el);
       const plainCheck = s.text.replace(/〔\s*\/?\s*\d+\s*〕|〘\s*\d+\s*〙/g, "").trim();
       if (plainCheck.length < 2 || !/\p{L}/u.test(plainCheck)) continue;
-      items.push({ el, text: s.text, map: s.map, wrapOpen: s.wrapOpen, wrapClose: s.wrapClose });
+      items.push({ el: b.el, tier: b.tier, text: s.text, map: s.map, wrapOpen: s.wrapOpen, wrapClose: s.wrapClose });
     }
     if (!items.length) {
       running = false;
@@ -1074,6 +1135,7 @@
     const settled = new WeakSet();
     const bad = new Set();
     const retryItems = [];
+    let runConcKey = "";
 
     const emit = (it, translated) => {
       if (settled.has(it.el)) return false;
@@ -1152,8 +1214,14 @@
       const configuredConc = Math.max(0, Math.min(6, Math.round(Number(cfg.concurrency) || 0)));
       // 并发探测结果会话级记忆：配置变化才重新探测；补译（带 retryCap）沿用
       // 已探测值，不再被清零锁死在单并发。
-      const concKey = [cfg.sourceLang, cfg.targetLang, Number(cfg.chunkChars) || 6000, configuredConc].join("|");
+      const concKey = [cfg.endpoint, cfg.model, cfg.sourceLang, cfg.targetLang, Number(cfg.chunkChars) || 6000, configuredConc].join("|");
       if (concKey !== concMemKey) { concMemKey = concKey; detectedParallel = 0; }
+      runConcKey = concKey;
+      // 跨标签页复用：配置不变且无内存值时读取持久化的探测结果
+      if (configuredConc === 0 && !detectedParallel) {
+        const stored = await readConcProbe("concProbe|" + concKey);
+        if (concMemKey === concKey && stored) detectedParallel = stored;
+      }
       let effectiveConc = configuredConc > 0 ? configuredConc : (detectedParallel || 1);
       let probing = false;
       let cursor = 0;
@@ -1225,6 +1293,7 @@
             const sd = stepDown429(effectiveConc, detectedParallel);
             effectiveConc = sd.conc;
             detectedParallel = sd.detected;
+            writeConcProbe("concProbe|" + concKey, sd.detected);
           }
           for (const srcText of batch) {
             const targets = byText.get(srcText) || [];
@@ -1287,6 +1356,7 @@
           if (rampDone) return;
           rampDone = true;
           detectedParallel = decideParallel(peakStreams);
+          writeConcProbe("concProbe|" + concKey, detectedParallel);
           effectiveConc = detectedParallel;
           while (!aborted && !hardErr && activeWorkers < effectiveConc && cursor < uniqueTexts.length) {
             const b = pullChunk();
@@ -1365,6 +1435,28 @@
       return !hardErr && !aborted;
     };
 
+    // 长页懒译：视口内段落先译；视口外段落挂 IntersectionObserver，接近视口再入队翻译，
+    // 省 token 且避免一次性打出全部请求。data-lt-queued 标记防止第二次点击重复采集。
+    const lazyItems = items.filter((it) => it.tier > 0);
+    const firstWave = items.filter((it) => it.tier === 0);
+    const lazyByEl = new Map();
+    for (const it of lazyItems) lazyByEl.set(it.el, it);
+    let lazyObs = null;
+    let lazyPending = [];
+    let lazyTimer = 0;
+    let lazyChain = Promise.resolve();
+
+    const flushLazy = () => {
+      lazyTimer = 0;
+      if (!lazyPending.length || aborted) return;
+      const list = lazyPending.splice(0);
+      lazyChain = lazyChain.then(() => translate(list, 0)).catch(() => { });
+    };
+    const scheduleLazy = () => {
+      if (lazyTimer || !lazyPending.length) return;
+      lazyTimer = setTimeout(flushLazy, 120);
+    };
+
     prog = { d: 0, t: total };
 
       const onAbort = () => {
@@ -1376,7 +1468,7 @@
 
     setStatus(ltT("开始翻译：{total} 段（点此停止）", { total }));
     try {
-      await translate(items, 0);
+      await translate(firstWave.length ? firstWave : items, 0);
 
       if (!aborted && !hardErr && retryItems.length) {
         const again = retryItems.splice(0);
@@ -1394,8 +1486,41 @@
       }
       // 系统性失败（hardErr）不保留探测结果：下次点击重新探测，
       // 避免一次故障把整个标签页锁死在错误并发上。
-      if (hardErr) { detectedParallel = 0; concMemKey = ""; }
+      if (hardErr) {
+        detectedParallel = 0; concMemKey = "";
+        if (runConcKey) safeStorageSet({ ["concProbe|" + runConcKey]: null });
+      }
       flushInjectAll();
+
+      // 长页：视口外段落等滚动接近再懒译；首屏已完成，本轮先结束。
+      if (!aborted && !hardErr && lazyItems.length) {
+        const pending = lazyItems.filter((it) => !settled.has(it.el));
+        if (pending.length) {
+          lazyObs = new IntersectionObserver((ens, obs) => {
+            for (const en of ens) {
+              if (!en.isIntersecting) continue;
+              obs.unobserve(en.target);
+              const it = lazyByEl.get(en.target);
+              if (!it || settled.has(it.el) || it.el.dataset.ltQueued) continue;
+              it.el.dataset.ltQueued = "1";
+              lazyPending.push(it);
+            }
+            scheduleLazy();
+          }, { rootMargin: "0px 0px 150% 0px" });
+          for (const it of pending) lazyObs.observe(it.el);
+          lazyTeardown = () => {
+            if (lazyObs) { lazyObs.disconnect(); lazyObs = null; }
+            if (lazyTimer) { clearTimeout(lazyTimer); lazyTimer = 0; }
+            for (const it of lazyItems) delete it.el.dataset.ltQueued;
+            lazyPending = [];
+          };
+          abortHooks.add(lazyTeardown);
+          running = false;
+          setStatus(ltT("首屏已译 {ok} 段，滚动自动翻译其余 {n} 段", { ok: okCount, n: pending.length }));
+          reportPageState();
+          return;
+        }
+      }
       finishTranslate(okCount, bad.size, hardErr);
     }
 

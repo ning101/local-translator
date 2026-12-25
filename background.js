@@ -395,10 +395,10 @@ async function cacheClear() {
   await withKv("readwrite", (store) => { store.clear(); store.put(CACHE_VER, "__ver__"); });
 }
 
-// 缓存算法 / 前缀版本：tr7 / exp29 / qk12 是外部契约（键前缀与缓存版本），改动须
+// 缓存算法 / 前缀版本：tr8 / exp29 / qk12 是外部契约（键前缀与缓存版本），改动须
 // 同步递增本值，否则旧缓存残留；bump 任一缓存前缀时同步修改，
 // 下次运行时清掉旧版本残留；存储结构变了也要 bump（v1 的条目在开库时已丢弃）。
-const CACHE_VER = "tr7|exp29|qk12";
+const CACHE_VER = "tr8|exp29|qk12";
 let cacheVerPromise = null;
 function ensureCacheVersion() {
   if (!cacheVerPromise) {
@@ -1245,10 +1245,10 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
   const srcName = sourceName(sourceLang || s.sourceLang, L);
   const langName = targetName(lang || s.targetLang, L);
   const rule = extraRule || s.extraRule || "";
-  // endpoint 与 pageTitle 都要进键：换服务商但复用同名模型、或同词出现在不同页面，
-  // 旧缓存都会给出错误结果。所有字段交给 cacheKey 统一转义。
+  // endpoint 要进键：换服务商但复用同名模型时旧缓存会给错结果；pageTitle 不进键，
+  // 否则同文跨页永不命中（页面标题仍作为软语境进提示词）。所有字段交给 cacheKey 统一转义。
   const cacheKeys = await Promise.all(texts.map((t) =>
-    cacheKey("tr7|", [s.endpoint, s.model, srcName, langName, rule, String(pageTitle || ""), t])));
+    cacheKey("tr8|", [s.endpoint, s.model, srcName, langName, rule, t])));
   const hits = await cacheGetMany(cacheKeys);
 
   const results = new Array(texts.length).fill(null);

@@ -18,6 +18,11 @@
   margin: 0.3em 0 0.9em;
 }
 
+/* flex/grid 父容器里原文+译文的包裹层：保持块级，接管原文在父容器中的位置 */
+.lt-wrap {
+  display: block;
+}
+
 .lt-tr.lt-tr-only {
   margin: 0;
   padding: 0;
