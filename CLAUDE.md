@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-本文件描述**当前仓库的真实架构**（版本 1.17.1）。修改代码后请同步更新本文档，使它继续与实现一致。
+本文件描述**当前仓库的真实架构**（版本 1.18）。修改代码后请同步更新本文档，使它继续与实现一致。
 
 ## 项目概览
 
