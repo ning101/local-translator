@@ -1379,8 +1379,9 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
       if (!attempt && idxs.length === todo.length && !results.some(Boolean)) throw e;
       if (idxs.length === 1) { await single(idxs[0]); return; }
       const mid = Math.ceil(idxs.length / 2);
-      await group(idxs.slice(0, mid), true);
-      await group(idxs.slice(mid), true);
+      // 两半并行重试：失败面大时串行拆分会让墙钟时间翻倍；预算与中止检查
+      // 在 spendReq()/isAborted() 里，并发拆分安全。
+      await Promise.all([group(idxs.slice(0, mid), true), group(idxs.slice(mid), true)]);
       return;
     }
 
@@ -1418,15 +1419,15 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
       return;
     }
     const mid = Math.ceil(idxs.length / 2);
-    await group(idxs.slice(0, mid), true);
-    await group(idxs.slice(mid), true);
+    await Promise.all([group(idxs.slice(0, mid), true), group(idxs.slice(mid), true)]);
   };
 
   if (todo.length) {
     try {
       await group(todo, false);
     } catch (e) {
-      await cacheSetMany(pending, "tr");
+      // 缓存写不阻塞返回：译文已经逐条流式送达，done 消息不必等 IndexedDB。
+      void cacheSetMany(pending, "tr");
       return { error: String(e.message || e), results };
     }
   }
@@ -1435,7 +1436,7 @@ async function translateBatch(texts, lang, extraRule, settings, sourceLang, page
     if (results[rep]) results[i] = results[rep];
   }
 
-  await cacheSetMany(pending, "tr");
+  void cacheSetMany(pending, "tr");
   return { results };
 }
 

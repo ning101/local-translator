@@ -20,7 +20,7 @@
   const SCAN_CAP = 1500;
   const FIRST_CHUNK_CHARS = 650;
   // 分块预算：并发探测阶段与单并发阶段的块上限、各阶段单块条目上限、重试块上限
-  const PROBE_CHUNK_CAP = 1400;
+  const PROBE_CHUNK_CAP = 600;
   const SERIAL_CHUNK_CAP = 4200;
   const SHARE_MIN = 800;
   const RETRY_ITEM_CAP = 16;
@@ -32,6 +32,14 @@
   const AUDIO_PLAY_TIMEOUT_MS = 8000; // 音频开始播放的等待上限
   const AUDIO_FREE_DELAY_MS = 8000;   // 未播放的音频对象 URL 延迟释放
   const AUDIO_PLAYING_FREE_MS = 60000; // 播放中音频的兜底释放
+
+  // 容量爬坡判定：峰值同时流数 → 并发档（自动上限 4、下限 1）
+  const decideParallel = (peak) => Math.max(1, Math.min(4, peak | 0));
+  // 429 限流降级：本轮并发减半并写回会话记忆
+  const stepDown429 = (conc, detected) => {
+    const next = Math.max(1, Math.floor(conc / 2));
+    return { conc: next, detected: Math.min(detected || next, next) };
+  };
 
   // 面板几何等状态写 chrome.storage.local：写入失败不抛，避免拖垮交互
   function safeStorageSet(obj) {
@@ -46,6 +54,9 @@
   let aborted = false;
   let cfgLoaded = false;
   let detectedParallel = 0;
+  // 并发探测结果的会话记忆键：配置（源/目标语言、每批字符数、手动并发）不变时
+  // 沿用已探测的并发，避免每次点击都重新走首包独占 + 两批探测。
+  let concMemKey = "";
 
   const abortHooks = new Set();
   function setAborted(v) {
@@ -1075,9 +1086,28 @@
       }
       const needRestore = it.wrapOpen || /〔\s*\/?\s*\d+\s*〕|〘\s*\d+\s*〙/.test(it.text);
       const html = needRestore ? restore(it, translated) : escapeHtml(translated);
-      injectTranslation(it.el, html, displayMode);
+      scheduleInject(it.el, html);
       okCount += 1;
       return true;
+    };
+
+    // 注入批量化：译文逐段到达时只入队，DOM 写入按帧合并冲刷，避免 600 段
+    // 各自触发一次宿主页面样式重算。done 计数与 settled/memo 标记保持即时，
+    // 进度条语义不变；停止与完成前强制冲刷，保证不丢译文。
+    const pendingInject = [];
+    let injectRaf = 0;
+    const flushInject = () => {
+      injectRaf = 0;
+      const list = pendingInject.splice(0);
+      for (const p of list) injectTranslation(p.el, p.html, p.mode);
+    };
+    const scheduleInject = (el, html) => {
+      pendingInject.push({ el, html, mode: displayMode });
+      if (!injectRaf) injectRaf = requestAnimationFrame(flushInject);
+    };
+    const flushInjectAll = () => {
+      if (injectRaf) { cancelAnimationFrame(injectRaf); injectRaf = 0; }
+      flushInject();
     };
 
     const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1120,8 +1150,10 @@
       };
 
       const configuredConc = Math.max(0, Math.min(6, Math.round(Number(cfg.concurrency) || 0)));
-      // 每次新翻译重新探测并发：一次探测失败不应把整个标签页锁死在单并发
-      detectedParallel = 0;
+      // 并发探测结果会话级记忆：配置变化才重新探测；补译（带 retryCap）沿用
+      // 已探测值，不再被清零锁死在单并发。
+      const concKey = [cfg.sourceLang, cfg.targetLang, Number(cfg.chunkChars) || 6000, configuredConc].join("|");
+      if (concKey !== concMemKey) { concMemKey = concKey; detectedParallel = 0; }
       let effectiveConc = configuredConc > 0 ? configuredConc : (detectedParallel || 1);
       let probing = false;
       let cursor = 0;
@@ -1147,14 +1179,14 @@
           itemCap = 6;
         } else if (probing) {
           cap = Math.min(chunkChars, PROBE_CHUNK_CAP);
-          itemCap = 12;
+          itemCap = 8;
           minItems = 2;
         } else if (effectiveConc <= 1) {
           cap = Math.min(chunkChars, SERIAL_CHUNK_CAP);
           itemCap = 30;
         } else {
           const share = Math.ceil(remainingChars() / effectiveConc);
-          cap = Math.min(chunkChars, 2200, Math.max(SHARE_MIN, share));
+          cap = Math.min(chunkChars, 3000, Math.max(SHARE_MIN, share));
           itemCap = 20;
         }
 
@@ -1187,6 +1219,13 @@
         if (hooks && hooks.onFinish) hooks.onFinish(netStreamed);
         if (aborted) return false;
         if (res.error) {
+          const errStr = String(res.error);
+          // 429 限流：本轮并发减半并写回会话记忆，后续翻译不再硬顶原档
+          if (/429/.test(errStr) && effectiveConc > 1) {
+            const sd = stepDown429(effectiveConc, detectedParallel);
+            effectiveConc = sd.conc;
+            detectedParallel = sd.detected;
+          }
           for (const srcText of batch) {
             const targets = byText.get(srcText) || [];
             for (const one of targets) {
@@ -1232,50 +1271,81 @@
       // 首包独占发送视口内前几段，保证无论单卡还是云端都能在 ~0.5-1s 内先看到当前屏幕译文
       const firstBatch = pullChunk();
       if (!retryCap && configuredConc === 0 && detectedParallel === 0) {
-        const ok0 = await execBatch(firstBatch, null);
-        if (!ok0 || aborted || hardErr) return false;
+        // 容量爬坡：先发两个小探测批测峰值同时流数；见到重叠再补两批测真实容量档。
+        // 探测与首包尾部重叠进行：首包一旦起流即触发探测，不等它完全结束。
+        let peakStreams = 0;
+        let activeStreams = 0;
+        let probeSpawned = 0;
+        let probeFinished = 0;
+        let extraSpawned = false;
+        let rampDone = false;
+        let firstNetSeen = false;
+        let resolveRamp;
+        const rampP = new Promise((res) => { resolveRamp = res; });
 
-        if (cursor < uniqueTexts.length) {
-          probing = true;
-          const batchA = pullChunk();
-          const batchB = (batchA && batchA.length >= 2 && cursor < uniqueTexts.length) ? pullChunk() : null;
-          probing = false;
-
-          if (!batchB) {
-            effectiveConc = 1;
-            spawnWorker(batchA, null);
-          } else {
-            let activeStreams = 0;
-            let overlapSeen = false;
-            let finished = 0;
-            const probeHooks = {
-              onNetStream: () => {
-                activeStreams += 1;
-                if (activeStreams >= 2 && !overlapSeen) {
-                  overlapSeen = true;
-                  detectedParallel = 4;
-                  effectiveConc = 4;
-                  for (let w = activeWorkers; w < effectiveConc && cursor < uniqueTexts.length; w++) {
-                    spawnWorker(pullChunk(), null);
-                  }
-                }
-              },
-              onFinish: (wasNet) => {
-                if (wasNet) activeStreams = Math.max(0, activeStreams - 1);
-                finished += 1;
-                // 两批都结束仍没见到重叠才锁单并发；batchA 先结束、batchB 还没起流时不能提前下结论
-                if (!overlapSeen && wasNet && finished >= 2 && !detectedParallel) {
-                  detectedParallel = 1;
-                  effectiveConc = 1;
-                }
-              }
-            };
-            effectiveConc = 2;
-            spawnWorker(batchA, probeHooks);
-            await sleep(25);
-            if (!aborted && !hardErr) spawnWorker(batchB, probeHooks);
+        const finishProbe = () => {
+          if (rampDone) return;
+          rampDone = true;
+          detectedParallel = decideParallel(peakStreams);
+          effectiveConc = detectedParallel;
+          while (!aborted && !hardErr && activeWorkers < effectiveConc && cursor < uniqueTexts.length) {
+            const b = pullChunk();
+            if (!b) break;
+            spawnWorker(b, null);
           }
-        }
+          resolveRamp();
+        };
+
+        const spawnProbeBatch = () => {
+          if (aborted || hardErr || cursor >= uniqueTexts.length) return;
+          probing = true;
+          const b = pullChunk();
+          probing = false;
+          if (!b) return;
+          probeSpawned += 1;
+          spawnWorker(b, probeHooks);
+        };
+
+        const probeHooks = {
+          onNetStream: () => {
+            activeStreams += 1;
+            if (activeStreams > peakStreams) peakStreams = activeStreams;
+            // 前两个探测批见到重叠 → 补两批继续爬坡
+            if (!extraSpawned && probeSpawned >= 2 && activeStreams >= 2) {
+              extraSpawned = true;
+              spawnProbeBatch();
+              setTimeout(() => spawnProbeBatch(), 25);
+            }
+          },
+          onFinish: (wasNet) => {
+            if (wasNet) activeStreams = Math.max(0, activeStreams - 1);
+            probeFinished += 1;
+            if (rampDone || probeFinished < probeSpawned) return;
+            if (extraSpawned) { finishProbe(); return; }
+            // 没有补批：前两批（或全部）结束仍没见到重叠 → 单并发
+            if (probeSpawned >= 2 || cursor >= uniqueTexts.length) finishProbe();
+          }
+        };
+
+        const firstHooks = {
+          onNetStream: () => {
+            if (firstNetSeen) return;
+            firstNetSeen = true;
+            spawnProbeBatch();
+            setTimeout(() => spawnProbeBatch(), 25);
+          },
+          onFinish: () => {
+            // 首包全程没起流（全命中缓存）：结束后仍需探测
+            if (!firstNetSeen) {
+              spawnProbeBatch();
+              setTimeout(() => spawnProbeBatch(), 25);
+            }
+          }
+        };
+
+        const ok0 = await execBatch(firstBatch, firstHooks);
+        if (!ok0 || aborted || hardErr) return false;
+        if (cursor < uniqueTexts.length && !rampDone) await rampP;
       } else {
         spawnWorker(firstBatch, null);
         if (effectiveConc > 1 && cursor < uniqueTexts.length) {
@@ -1297,11 +1367,12 @@
 
     prog = { d: 0, t: total };
 
-    const onAbort = () => {
-      if (statusRaf) { cancelAnimationFrame(statusRaf); statusRaf = 0; }
-      finishTranslate(okCount, bad.size, hardErr);
-    };
-    abortHooks.add(onAbort);
+      const onAbort = () => {
+        if (statusRaf) { cancelAnimationFrame(statusRaf); statusRaf = 0; }
+        flushInjectAll();
+        finishTranslate(okCount, bad.size, hardErr);
+      };
+      abortHooks.add(onAbort);
 
     setStatus(ltT("开始翻译：{total} 段（点此停止）", { total }));
     try {
@@ -1317,12 +1388,16 @@
         setStatus(ltT("补译 {n} 段…", { n: again.length }), 1);
         await translate(again, Math.max(240, Math.min(1800, Math.floor(chunkChars / 2))));
       }
-    } finally {
-      if (statusRaf) { cancelAnimationFrame(statusRaf); statusRaf = 0; }
-      abortHooks.delete(onAbort);
+      } finally {
+        if (statusRaf) { cancelAnimationFrame(statusRaf); statusRaf = 0; }
+        abortHooks.delete(onAbort);
+      }
+      // 系统性失败（hardErr）不保留探测结果：下次点击重新探测，
+      // 避免一次故障把整个标签页锁死在错误并发上。
+      if (hardErr) { detectedParallel = 0; concMemKey = ""; }
+      flushInjectAll();
+      finishTranslate(okCount, bad.size, hardErr);
     }
-    finishTranslate(okCount, bad.size, hardErr);
-  }
 
   let panel = null;
   let navStack = [];

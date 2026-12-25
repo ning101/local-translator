@@ -72,11 +72,11 @@ CI（`.github/workflows/ci.yml`）在 push/PR 时跑上述语法检查与自检�
 - `apiUrls()` 接受裸主机（追加 `/v1/chat/completions`）、`/v1`、`/api/v3`、`/v1beta/openai` 等根路径，或完整 `/chat/completions` URL；鉴权头自动补 `Bearer ` 并去除用户重复输入的前缀。
 - `listModels()` 按 OpenAI 官方 Model 对象解析：优先读兼容服务附带的 `type/model_type/category` 提示，否则按 ID 约定兜底，返回 `models`（对话）、`speechModels`（发音）、`all`；`realtime`/`image`/`embedding` 等归为 `other`，不混入对话下拉。
 - 请求层解析 SSE `data:`/`[DONE]`、字符串或数组的 delta 内容、`reasoning_content`、`finish_reason` 和 `usage`；收到 `[DONE]` 立即收敛并 `reader.cancel()`，不空等超时。兼容重试依据 `slimPlan()` 只识别「参数名 + 不兼容措辞」，不会把 Invalid API key / model 误判为参数问题；最多三次；另识别 HTTP 500 中的 `Jinja Exception` / `raise_exception`（llama.cpp 把 chat template 拒绝包装成 500），按拒绝内容给出 `noSystem`/`noReasoning` 方案直接重试。429/其余 5xx 做有限退避重试。翻译助手 `chatRequest()` 只发一条 system 消息（页面上下文并入其中），避免触发 Qwen 系模板「system 唯一且位于首位」的校验。
-- 批量翻译使用 `〔n〕`/`〘n〙` 占位符保住行内标记（`serialize`/`restore` 在内容脚本，`repairPh/phIntact` 在后台），按编号解析模型输出，对失败分组二分重试并有**全局请求预算**防止系统性失败引发请求风暴。缓存键前缀 `tr7/exp29/qk12` 是**手动版本号**：提示词/键字段变化时须递增并同步 `CACHE_VER`（键含 endpoint、model、语言、规则、pageTitle）。
+- 批量翻译使用 `〔n〕`/`〘n〙` 占位符保住行内标记（`serialize`/`restore` 在内容脚本，`repairPh/phIntact` 在后台），按编号解析模型输出，对失败分组二分重试（两半并行）并有**全局请求预算**防止系统性失败引发请求风暴。缓存键前缀 `tr7/exp29/qk12` 是**手动版本号**：提示词/键字段变化时须递增并同步 `CACHE_VER`（键含 endpoint、model、语言、规则、pageTitle）。
 
 ## 缓存
 
-内存 LRU（上限 2000）+ IndexedDB `lt-cache`/`kv`（上限 8000，每 10 分钟清理过期项），键为 SHA-256 前 12 字节。翻译 TTL 30 天，解析/词卡 14 天；无服务端失效通道，只能由选项页 `clearCache` 清空。内容脚本另有最多 12 项的音频对象 URL 缓存（`rememberAudio`）。
+内存 LRU（上限 2000）+ IndexedDB `lt-cache`/`kv`（上限 8000，每 10 分钟清理过期项），键为 SHA-256 前 12 字节。缓存写入不阻塞翻译完成消息（译文已逐条流式送达，持久层异步写）。翻译 TTL 30 天，解析/词卡 14 天；无服务端失效通道，只能由选项页 `clearCache` 清空。内容脚本另有最多 12 项的音频对象 URL 缓存（`rememberAudio`）。
 
 `declarativeNetRequest` 动态规则两条：
 
@@ -99,7 +99,7 @@ CI（`.github/workflows/ci.yml`）在 push/PR 时跑上述语法检查与自检�
 
 `content.js` 是单个 IIFE，入口即有 `window.__ltLoaded` 双重注入保护。启动顺序：加载设置 → 恢复面板位置/助手状态 → 按配置绑定悬停 → 监听 `settings` 变化 → 上报页面状态。
 
-整页翻译：`collect()`/`collectDeep()` 从块级选择器采集（扫描上限 1500、单次上限 600 段，按视口层级排序，`morePending` 提示需再次点击）；`serialize()` 把行内标签转成占位符（含 `span/font` 等包裹元素），`restore()` 还原（带栈校验，未知编号保留字面量）；译文经 `innerHTML` 注入，因此 `openTagOf()`/`isSafeAttrUrl()` 的属性白名单不可移除，`id`/`name` 必须丢弃以免宿主 DOM 出现重复 ID。原文不删除：通过 `holder.ltOrig`、`data-lt-done="1"` 标记，「只显示译文」靠 CSS class 隐藏原文；采集时会跳过 `[data-lt-done]` 的所有后代避免二次翻译。`concurrency===0` 时先独占发首批保证首屏，再探测并发。`aborted`/`abortHooks`/`settled`/`memo` 负责取消与去重；`toggleTranslate()` 只对新任务防抖，停止/恢复立即响应。
+整页翻译：`collect()`/`collectDeep()` 从块级选择器采集（扫描上限 1500、单次上限 600 段，按视口层级排序，`morePending` 提示需再次点击）；`serialize()` 把行内标签转成占位符（含 `span/font` 等包裹元素），`restore()` 还原（带栈校验，未知编号保留字面量）；译文经 `innerHTML` 注入，因此 `openTagOf()`/`isSafeAttrUrl()` 的属性白名单不可移除，`id`/`name` 必须丢弃以免宿主 DOM 出现重复 ID。原文不删除：通过 `holder.ltOrig`、`data-lt-done="1"` 标记，「只显示译文」靠 CSS class 隐藏原文；采集时会跳过 `[data-lt-done]` 的所有后代避免二次翻译。`concurrency===0` 时先独占发首批保证首屏；探测与首包尾部重叠进行（首包一起流即触发，不等它结束），发小探测批（`PROBE_CHUNK_CAP` 600 字/8 段）测峰值同时流数，见到重叠再补两批爬坡，按峰值定真实并发档（`decideParallel`，1–4，自动上限 4）；探测结果按配置键（源/目标语言、每批字符数、手动并发）会话级记忆，配置不变时后续翻译跳过探测直接复用，补译（带重试上限）也沿用已探测并发而非锁死单并发；遇 429 限流则本轮并发减半并写回会话记忆（`stepDown429`）；整轮以系统性错误（hardErr）结束时重置探测结果。译文注入按帧（rAF）合并冲刷，停止/完成前强制冲刷。`aborted`/`abortHooks`/`settled`/`memo` 负责取消与去重；`toggleTranslate()` 只对新任务防抖，停止/恢复立即响应。
 
 面板与交互：解析面板、翻译助手、悬停小卡都通过 `chatSeq`/`explainSeq`/`miniSeq` 递增序列号隔离过期异步结果；发音用 `speakSeq`，关闭词卡时递增以作废在途发音。面板挂载到 `document.documentElement` 并使用接近最大值的 z-index 规避宿主页面层叠上下文。
 

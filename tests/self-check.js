@@ -296,7 +296,8 @@ function loadContent(store) {
     "  globalThis.__ltContent = {" +
       " mdToHtml, splitSections, escapeHtml, mdInline, speechTagFor, speechKeyOf," +
       " isWordLike, langDefOf, detectScript, matchesScript, countScript," +
-      " localBaseName, pronChoicesForTag, shortLangName, makeStreamScope };\n" +
+      " localBaseName, pronChoicesForTag, shortLangName, makeStreamScope," +
+      " decideParallel, stepDown429 };\n" +
       marker
   );
   run(src, ctx, "content.js");
@@ -746,6 +747,46 @@ function ok(value, msg) {
         ok(calls >= 2, "应自动去掉被拒绝的 reasoning_effort 并重发");
       });
     });
+
+    await test("二分重试两半并行", async () => {
+      // 首包只回第 1 条 → 失败子组（5 条）重试时整组失败 → 拆成两半并行重试。
+      // 服务端让每个请求在途停留 30ms，两半重叠时最大在途数应 ≥ 2。
+      let calls = 0;
+      let inFlight = 0;
+      let maxInFlight = 0;
+      await withServer(async (req, res) => {
+        const body = JSON.parse(await readBody(req));
+        calls += 1;
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const n = calls;
+        await new Promise((r) => setTimeout(r, 30));
+        inFlight -= 1;
+        if (n === 2) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: { message: "quota exploded" } }));
+          return;
+        }
+        const prompt = body.messages.map((m) => m.content).join("\n");
+        let reply = fakeReply(prompt);
+        if (n === 1) {
+          // 只保留第一行，制造 5 条失败
+          reply = reply.split("\n").slice(0, 1).join("\n");
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          model: "mock",
+          choices: [{ message: { role: "assistant", content: reply }, finish_reason: "stop" }]
+        }));
+      }, async (port) => {
+        const s = settingsFor(port);
+        const texts = ["a1", "a2", "a3", "a4", "a5", "a6"];
+        const res = await ctx.translateBatch(texts, "中文", "", s, "英文", "");
+        eq(res.results, texts.map((t) => "译:" + t));
+        eq(calls, 4, "整包→失败子组→两半并行，共 4 次请求");
+        ok(maxInFlight >= 2, "两半重试应并行在途");
+      });
+    });
   }
 
   section("content 纯逻辑");
@@ -753,6 +794,23 @@ function ok(value, msg) {
   {
     const ctx = loadContent({ settings: {} });
     const t = ctx.__ltContent;
+
+    await test("容量爬坡判定 decideParallel", () => {
+      eq(t.decideParallel(1), 1);
+      eq(t.decideParallel(2), 2);
+      eq(t.decideParallel(3), 3);
+      eq(t.decideParallel(4), 4);
+      eq(t.decideParallel(0), 1, "无流也应判单并发");
+      eq(t.decideParallel(6), 4, "自动档上限 4");
+      eq(t.decideParallel(99), 4);
+    });
+
+    await test("429 降级 stepDown429", () => {
+      eq(t.stepDown429(4, 4), { conc: 2, detected: 2 });
+      eq(t.stepDown429(2, 2), { conc: 1, detected: 1 });
+      eq(t.stepDown429(3, 4), { conc: 1, detected: 1 }, "降级后写回会话记忆取较小值");
+      eq(t.stepDown429(1, 1), { conc: 1, detected: 1 }, "单并发不再降");
+    });
 
     await test("mdToHtml 标题/列表/表格/代码", () => {
       const html = t.mdToHtml("## 标题\n- a\n- b\n\n| h1 | h2 |\n| --- | --- |\n| c1 | c2 |\n\n`code`");
